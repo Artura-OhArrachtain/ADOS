@@ -8,7 +8,7 @@ ADOS uses Google's OAuth token flow. The PWA uses Google Identity Services in th
 2. Configure the OAuth consent screen, set the app name to **ADOS**, and add the accounts that can test the app.
 3. Create an OAuth client ID for a **Web application**.
 4. Add each browser app origin to **Authorized JavaScript origins**. For local testing, use the exact localhost origin and port; for a hosted app, use its HTTPS origin. On GitHub Pages, authorize `https://<username>.github.io` without the repository path. A redirect URI is not used by the browser token flow.
-5. Set the Web client ID as both `window.DAYLIGHT_GOOGLE_CLIENT_ID` and `window.DAYLIGHT_GOOGLE_ANDROID_CLIENT_ID` in `google-calendar-config.js` (they may also be different Web client IDs). Both values must be **Web application** client IDs and are public; never put a client secret in this file. The Android app uses the Android-specific Web ID when present.
+5. Set a **Web application** client ID as `window.DAYLIGHT_GOOGLE_CLIENT_ID` in `google-calendar-config.js`. Set `window.DAYLIGHT_GOOGLE_ANDROID_CLIENT_ID` to a Web application client ID from the same Cloud project; it can reuse the same Web client ID. The native Android plugin requires a Web client ID here, not the Android-type client ID created in the next step. Client IDs are public; never put a client secret in this file.
 6. For Android, create a second OAuth client ID for an **Android** application in the same Google Cloud project:
    - Package name: `com.ados.organizer`.
    - SHA-1 certificate fingerprint: use the signing certificate for the APK. For a local debug build, get it with `keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android -keypass android` after the first Android build creates that file. For a release APK, register the release signing certificate too. Never commit a keystore or its passwords.
@@ -16,6 +16,8 @@ ADOS uses Google's OAuth token flow. The PWA uses Google Identity Services in th
 7. For the PWA, serve ADOS from HTTPS (or localhost). For Android, build and install the debug APK as described in the README. Then choose **Planner → Connect Google**.
 
 Google may show an unverified-app warning while the consent screen is in testing. Public distribution may require Google's OAuth verification for the requested Calendar scope.
+
+If Android sign-in fails with error **28444** (“Developer console is not set up correctly”), verify that the configured Android client ID is a **Web application** client ID and that it is in the same Cloud project as the Android OAuth client. Confirm the Android client uses package `com.ados.organizer` and the signing certificate SHA-1 for the installed APK.
 
 ADOS requests `openid`, `email`, and `calendar.events.owned` to identify the account and read/write events on its primary calendar. Google events appear read-only in ADOS; dated ADOS tasks are created or updated as Google Calendar events. Task changes made in Google Calendar are not copied back into ADOS. Samsung Calendar can show the same calendar after the same Google account is added in Samsung Calendar settings.
 

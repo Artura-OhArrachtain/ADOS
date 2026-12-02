@@ -679,7 +679,7 @@ async function initializeNativeGoogleSignIn(clientId) {
     });
   }
   await googleNativeAuthInitialization;
-  return googleSignIn;
+  return { googleSignIn };
 }
 
 async function requestGoogleAccessToken(prompt) {
@@ -688,7 +688,7 @@ async function requestGoogleAccessToken(prompt) {
 
   if (isNativeApp()) {
     setGoogleStatus("Preparing Google sign-in…");
-    const googleSignIn = await initializeNativeGoogleSignIn(clientId);
+    const { googleSignIn } = await initializeNativeGoogleSignIn(clientId);
     setGoogleStatus("Waiting for Google account or Calendar authorization…");
     const response = await googleSignIn.signIn();
     if (typeof response?.accessToken !== "string" || !response.accessToken) {
@@ -1041,7 +1041,7 @@ googleDisconnectButton.addEventListener("click", async () => {
   saveGoogleAccountEmail("");
   if (isNativeApp() && getActiveGoogleClientId() && window.ADOSGoogleSignIn) {
     try {
-      const googleSignIn = await initializeNativeGoogleSignIn(getActiveGoogleClientId());
+      const { googleSignIn } = await initializeNativeGoogleSignIn(getActiveGoogleClientId());
       await googleSignIn.signOut();
     } catch (error) {
       console.error("Could not clear the native Google sign-in state.", error);
