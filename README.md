@@ -34,7 +34,7 @@ For production hosting, serve the files over HTTPS. The browser version remains 
 
 ## Android app
 
-The Android project uses Capacitor. Install Node.js 22+, JDK 17+, Android Studio, and the Android SDK required by the generated Gradle project. If `JAVA_HOME` or `ANDROID_HOME` is set, make sure each points to a valid installed location. From the project directory:
+The Android project uses Capacitor 8, which compiles its Android modules for Java 21. Install Node.js 22+, JDK 21+, Android Studio, and the Android SDK required by the generated Gradle project. If `JAVA_HOME` or `ANDROID_HOME` is set, make sure each points to a valid installed location. In Android Studio, set **Settings → Build, Execution, Deployment → Build Tools → Gradle → Gradle JDK** to JDK 21 as well; the IDE may use a different JDK than your terminal. From the project directory:
 
 ```sh
 npm install
