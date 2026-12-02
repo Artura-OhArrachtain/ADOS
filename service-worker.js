@@ -1,6 +1,6 @@
 "use strict";
 
-const CACHE_NAME = "daylight-shell-v16";
+const CACHE_NAME = "daylight-shell-v17";
 const APP_SHELL = [
   "./",
   "./index.html",
@@ -13,9 +13,9 @@ const APP_SHELL = [
   "./icon-180.svg",
   "./icon-192.svg",
   "./icon-512.svg",
-  "./nav-home.png",
-  "./nav-planner.png",
-  "./nav-all-tasks.png"
+  "./nav-home.svg",
+  "./nav-planner.svg",
+  "./nav-all-tasks.svg"
 ];
 
 self.addEventListener("install", (event) => {
