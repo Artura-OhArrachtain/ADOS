@@ -1,11 +1,12 @@
 "use strict";
 
-const CACHE_NAME = "daylight-shell-v13";
+const CACHE_NAME = "daylight-shell-v14";
 const APP_SHELL = [
   "./",
   "./index.html",
   "./styles.css",
   "./app.js",
+  "./native-google-auth.js",
   "./google-calendar-config.js",
   "./GOOGLE_CALENDAR_SETUP.md",
   "./manifest.webmanifest",

@@ -16,6 +16,7 @@ let googleAccountEmail = loadGoogleAccountEmail();
 let googleAccessToken = null;
 let googleTokenExpiresAt = 0;
 let googleTokenTimer = 0;
+let googleNativeAuthInitialization = null;
 let googleEvents = [];
 let googleSyncTimer = null;
 let googleSyncPromise = null;
@@ -615,6 +616,10 @@ function getGoogleClientId() {
   return clientId && !clientId.startsWith("YOUR_") ? clientId : "";
 }
 
+function isNativeApp() {
+  return Boolean(window.Capacitor?.isNativePlatform?.());
+}
+
 function setGoogleStatus(message) {
   googleConnectionStatus.textContent = message;
 }
@@ -647,14 +652,41 @@ function getValidGoogleToken() {
   return null;
 }
 
-function requestGoogleAccessToken(prompt) {
+async function initializeNativeGoogleSignIn(clientId) {
+  const googleSignIn = window.ADOSGoogleSignIn;
+  if (!googleSignIn) throw new Error("Native Google sign-in isn’t available in this app build.");
+
+  if (!googleNativeAuthInitialization) {
+    googleNativeAuthInitialization = googleSignIn.initialize({
+      clientId,
+      scopes: [GOOGLE_CALENDAR_SCOPE]
+    }).catch((error) => {
+      googleNativeAuthInitialization = null;
+      throw error;
+    });
+  }
+  await googleNativeAuthInitialization;
+  return googleSignIn;
+}
+
+async function requestGoogleAccessToken(prompt) {
+  const clientId = getGoogleClientId();
+  if (!clientId) throw new Error("Set up a Google OAuth client ID first.");
+
+  if (isNativeApp()) {
+    const googleSignIn = await initializeNativeGoogleSignIn(clientId);
+    const response = await googleSignIn.signIn();
+    if (typeof response?.accessToken !== "string" || !response.accessToken) {
+      throw new Error("Google sign-in did not provide Calendar access. Reconnect and allow Calendar access.");
+    }
+    return {
+      accessToken: response.accessToken,
+      expiresAt: Date.now() + 55 * 60 * 1000
+    };
+  }
+
   return new Promise((resolve, reject) => {
     const oauth = window.google?.accounts?.oauth2;
-    const clientId = getGoogleClientId();
-    if (!clientId) {
-      reject(new Error("Set up a Google OAuth client ID first."));
-      return;
-    }
     if (!oauth) {
       reject(new Error("Google sign-in is still loading. Check your connection and try again."));
       return;
@@ -978,16 +1010,33 @@ googleSyncButton.addEventListener("click", () => {
   else void connectGoogle(googleAccountEmail ? "" : "select_account");
 });
 
-googleDisconnectButton.addEventListener("click", () => {
+googleDisconnectButton.addEventListener("click", async () => {
   const accountEmail = googleAccountEmail;
+  let nativeSignOutError = null;
   googleAccessToken = null;
   googleTokenExpiresAt = 0;
   window.clearTimeout(googleTokenTimer);
   googleAccountEmail = "";
   googleEvents = [];
   saveGoogleAccountEmail("");
+  if (isNativeApp() && getGoogleClientId() && window.ADOSGoogleSignIn) {
+    try {
+      const googleSignIn = await initializeNativeGoogleSignIn(getGoogleClientId());
+      await googleSignIn.signOut();
+    } catch (error) {
+      console.error("Could not clear the native Google sign-in state.", error);
+      nativeSignOutError = error;
+    }
+  }
   updateGoogleConnectionUI();
   render();
+  if (nativeSignOutError) {
+    const detail = nativeSignOutError instanceof Error
+      ? nativeSignOutError.message
+      : "Google sign-in state could not be cleared.";
+    showToast("Google sign-out incomplete", `ADOS disconnected locally, but ${detail}`);
+    return;
+  }
   showToast("Google disconnected", `${accountEmail} was removed from ADOS. Existing Google Calendar events remain in that account.`);
 });
 
@@ -1107,7 +1156,7 @@ window.addEventListener("appinstalled", () => {
   installButton.disabled = true;
 });
 
-if (window.isSecureContext && "serviceWorker" in navigator) {
+if (!isNativeApp() && window.isSecureContext && "serviceWorker" in navigator) {
   navigator.serviceWorker.register("./service-worker.js").catch((error) => {
     console.error("Could not enable offline app support.", error);
   });

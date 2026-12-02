@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">ADOS</string>
+    <string name="title_activity_main">ADOS</string>
+    <string name="package_name">com.ados.organizer</string>
+    <string name="custom_url_scheme">com.ados.organizer</string>
+</resources>

@@ -1,0 +1,11 @@
+{
+  "appId": "com.ados.organizer",
+  "appName": "ADOS",
+  "webDir": "www",
+  "backgroundColor": "#f8f4e9",
+  "plugins": {
+    "CapacitorHttp": {
+      "enabled": true
+    }
+  }
+}
