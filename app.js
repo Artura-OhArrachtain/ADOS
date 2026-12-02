@@ -687,7 +687,9 @@ async function requestGoogleAccessToken(prompt) {
   if (!clientId) throw new Error("Set up a Google OAuth client ID first.");
 
   if (isNativeApp()) {
+    setGoogleStatus("Preparing Google sign-in…");
     const googleSignIn = await initializeNativeGoogleSignIn(clientId);
+    setGoogleStatus("Waiting for Google account or Calendar authorization…");
     const response = await googleSignIn.signIn();
     if (typeof response?.accessToken !== "string" || !response.accessToken) {
       throw new Error("Google sign-in did not provide Calendar access. Reconnect and allow Calendar access.");
