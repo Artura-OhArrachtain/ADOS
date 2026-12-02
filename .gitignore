@@ -20,3 +20,4 @@ android/.gradle/
 android/local.properties
 android/app/build/
 android/capacitor-cordova-android-plugins/build/
+ADOS.apk
