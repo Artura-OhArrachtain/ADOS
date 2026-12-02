@@ -189,4 +189,35 @@
     </div>
     <div class="toast-region" id="toast-region" role="status" aria-live="polite"></div>
   </body>
+<script src="auth.js" defer></script>
+<div id="google-auth-panel">
+  <div id="auth-panel-content">
+    <!-- Content will be filled by JavaScript -->
+  </div>
+</div>
+<script>
+  // Initialize auth state on page load
+  document.addEventListener('DOMContentLoaded', () => {
+    const authPanel = document.getElementById('google-auth-panel');
+    const authPanelContent = document.getElementById('auth-panel-content');
+    
+    const isLoggedIn = localStorage.getItem('googleIsLoggedIn') === 'true';
+    const userDisplayName = localStorage.getItem('googleDisplayName') || 'Guest';
+    const userId = localStorage.getItem('googleUserId') || '';
+    
+    if (isLoggedIn) {
+      authPanelContent.innerHTML = `
+        <div class="user-panel">
+          <span>${userDisplayName}</span>
+          <button class="small-btn" onclick="logoutGoogle()">Sign Out</button>
+        </div>
+      `;
+    } else {
+      authPanelContent.innerHTML = `
+        <button class="auth-btn" onclick="loginWithGoogle()">Connect Google</button>
+      `;
+    }
+  });
+</script>
+</body>
 </html>

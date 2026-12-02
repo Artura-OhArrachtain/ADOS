@@ -7,7 +7,7 @@ ADOS uses Google's OAuth token flow. The PWA uses Google Identity Services in th
 1. In Google Cloud Console, create or select a project and enable the **Google Calendar API**.
 2. Configure the OAuth consent screen, set the app name to **ADOS**, and add the accounts that can test the app.
 3. Create an OAuth client ID for a **Web application**.
-4. Add each browser app origin to **Authorized JavaScript origins**. For local testing, use the exact localhost origin and port; for a hosted app, use its HTTPS origin. On GitHub Pages, authorize `https://<username>.github.io` without the repository path. A redirect URI is not used by the browser token flow.
+4. Add each browser app origin to **Authorized JavaScript origins** on the Web client. For local testing, enter the exact scheme, host, and port without a trailing slash. For example, if ADOS is open at `http://127.0.0.1:8000/`, add `http://127.0.0.1:8000`; `127.0.0.1` and `localhost` are different origins. For a hosted app, add its HTTPS origin. On GitHub Pages, authorize `https://<username>.github.io` without the repository path. A redirect URI is not used by the browser token flow.
 5. Set a **Web application** client ID as `window.DAYLIGHT_GOOGLE_CLIENT_ID` in `google-calendar-config.js`. Set `window.DAYLIGHT_GOOGLE_ANDROID_CLIENT_ID` to a Web application client ID from the same Cloud project; it can reuse the same Web client ID. The native Android plugin requires a Web client ID here, not the Android-type client ID created in the next step. Client IDs are public; never put a client secret in this file.
 6. For Android, create a second OAuth client ID for an **Android** application in the same Google Cloud project:
    - Package name: `com.ados.organizer`.
