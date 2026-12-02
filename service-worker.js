@@ -1,6 +1,6 @@
 "use strict";
 
-const CACHE_NAME = "daylight-shell-v14";
+const CACHE_NAME = "daylight-shell-v16";
 const APP_SHELL = [
   "./",
   "./index.html",

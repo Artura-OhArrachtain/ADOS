@@ -45,29 +45,17 @@ The debug APK is written to `android/app/build/outputs/apk/debug/app-debug.apk`.
 
 ### Google Calendar sign-in on Android
 
-Google Calendar sign-in on Android uses **two** OAuth client IDs:
+The Android sign-in plugin uses a **Web application** OAuth client ID. It uses `DAYLIGHT_GOOGLE_ANDROID_CLIENT_ID` when set; ADOS currently sets it to the same client ID as the PWA (`DAYLIGHT_GOOGLE_CLIENT_ID`). Both are public client IDs; never put a client secret in this file.
 
-1. **Web/PWA client ID** (same as browser version) - configured in `google-calendar-config.js`
-2. **Android client ID** - must be created in Google Cloud Console with the app's SHA-1 certificate fingerprint
+Google Cloud must also have an **Android** OAuth client in the same project, registered for package `com.ados.organizer` and the APK signing certificate SHA-1. For the current debug build, the SHA-1 is `3F:6E:D3:C2:96:E3:7E:46:76:B9:4C:65:FB:4F:9F:A8:71:5B:01:9B`. Release builds need their own Android OAuth client for the release signing certificate.
 
-To enable Google Calendar sign-in on Android:
-
-1. In Google Cloud Console, create a **second** OAuth client ID for an **Android application**:
-   - Package name: `com.ados.organizer`
-   - **SHA-1 certificate fingerprint**: Run `keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android -keypass android` after the first build. For debug: `3F:6E:D3:C2:96:E3:7E:46:76:B9:4C:65:FB:4F:9F:A8:71:5B:01:9B`
-   - Name it "ADOS Android"
-
-2. The native sign-in plugin uses the Web client ID from `google-calendar-config.js`; the Android client is registered in Google Cloud to verify the app identity.
-
-3. The APK can be built without Google credentials, but Google sign-in stays disabled until the OAuth client is configured.
-
-4. In the app, go to **Planner → Connect Google** to sign in.
+In the app, go to **Planner → Connect Google** to sign in. See [Google Calendar sign-in setup](./GOOGLE_CALENDAR_SETUP.md) for details.
 
 ## Google Calendar
 
 Google sign-in is optional and disabled until you configure an OAuth client ID. Follow [Google Calendar sign-in setup](./GOOGLE_CALENDAR_SETUP.md).
 
-`google-calendar-config.js` contains only the public OAuth client ID. Never put a client secret or other private credential in this static app. For GitHub Pages, authorize the site's origin (for example, `https://<username>.github.io`) in Google Cloud; do not include the repository path.
+`google-calendar-config.js` contains public OAuth client IDs only. Never put a client secret or other private credential in this static app. For GitHub Pages, authorize the site's origin (for example, `https://<username>.github.io`) in Google Cloud; do not include the repository path.
 
 ## Privacy and data
 

@@ -616,8 +616,19 @@ function getGoogleClientId() {
   return clientId && !clientId.startsWith("YOUR_") ? clientId : "";
 }
 
+function getAndroidGoogleClientId() {
+  const clientId = typeof window.DAYLIGHT_GOOGLE_ANDROID_CLIENT_ID === "string"
+    ? window.DAYLIGHT_GOOGLE_ANDROID_CLIENT_ID.trim()
+    : "";
+  return clientId && !clientId.startsWith("YOUR_") ? clientId : getGoogleClientId();
+}
+
 function isNativeApp() {
   return Boolean(window.Capacitor?.isNativePlatform?.());
+}
+
+function getActiveGoogleClientId() {
+  return isNativeApp() ? getAndroidGoogleClientId() : getGoogleClientId();
 }
 
 function setGoogleStatus(message) {
@@ -625,14 +636,16 @@ function setGoogleStatus(message) {
 }
 
 function updateGoogleConnectionUI() {
-  const configured = Boolean(getGoogleClientId());
+  const configured = Boolean(getActiveGoogleClientId());
   const tokenAvailable = Boolean(googleAccessToken && googleTokenExpiresAt > Date.now() + 30_000);
   googleConnectButton.textContent = googleAccountEmail ? "Reconnect Google" : "Connect Google";
   googleSyncButton.disabled = !googleAccountEmail;
   googleDisconnectButton.hidden = !googleAccountEmail;
 
   if (!configured) {
-    setGoogleStatus("Add your Google OAuth client ID to google-calendar-config.js to enable sign-in.");
+    setGoogleStatus(isNativeApp()
+      ? "Add an Android Web OAuth client ID to google-calendar-config.js to enable sign-in."
+      : "Add your Google OAuth client ID to google-calendar-config.js to enable sign-in.");
   } else if (tokenAvailable) {
     setGoogleStatus(`Connected as ${googleAccountEmail}. Sync is active for this app session.`);
   } else if (googleAccountEmail) {
@@ -670,7 +683,7 @@ async function initializeNativeGoogleSignIn(clientId) {
 }
 
 async function requestGoogleAccessToken(prompt) {
-  const clientId = getGoogleClientId();
+  const clientId = getActiveGoogleClientId();
   if (!clientId) throw new Error("Set up a Google OAuth client ID first.");
 
   if (isNativeApp()) {
@@ -957,9 +970,14 @@ async function syncGoogleCalendar({ quiet = false } = {}) {
 }
 
 async function connectGoogle(prompt = "") {
-  if (!getGoogleClientId()) {
+  if (!getActiveGoogleClientId()) {
     updateGoogleConnectionUI();
-    showToast("Google sign-in needs setup", "Add your OAuth client ID to google-calendar-config.js first.");
+    showToast(
+      "Google sign-in needs setup",
+      isNativeApp()
+        ? "Add your Android Web OAuth client ID to google-calendar-config.js first."
+        : "Add your OAuth client ID to google-calendar-config.js first."
+    );
     return;
   }
 
@@ -1019,9 +1037,9 @@ googleDisconnectButton.addEventListener("click", async () => {
   googleAccountEmail = "";
   googleEvents = [];
   saveGoogleAccountEmail("");
-  if (isNativeApp() && getGoogleClientId() && window.ADOSGoogleSignIn) {
+  if (isNativeApp() && getActiveGoogleClientId() && window.ADOSGoogleSignIn) {
     try {
-      const googleSignIn = await initializeNativeGoogleSignIn(getGoogleClientId());
+      const googleSignIn = await initializeNativeGoogleSignIn(getActiveGoogleClientId());
       await googleSignIn.signOut();
     } catch (error) {
       console.error("Could not clear the native Google sign-in state.", error);
