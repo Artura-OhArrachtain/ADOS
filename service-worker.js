@@ -10,9 +10,9 @@ const APP_SHELL = [
   "./google-calendar-config.js",
   "./GOOGLE_CALENDAR_SETUP.md",
   "./manifest.webmanifest",
-  "./icon-180.png",
-  "./icon-192.png",
-  "./icon-512.png",
+  "./icon-180.svg",
+  "./icon-192.svg",
+  "./icon-512.svg",
   "./nav-home.png",
   "./nav-planner.png",
   "./nav-all-tasks.png"
