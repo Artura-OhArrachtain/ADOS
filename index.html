@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#f8f4e9">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="ADOS">
+    <link rel="manifest" href="manifest.webmanifest">
+    <link rel="icon" href="icon-192.png" type="image/png">
+    <link rel="apple-touch-icon" sizes="180x180" href="icon-180.png">
+    <title>ADOS — your gentle planner</title>
+    <link rel="stylesheet" href="styles.css">
+    <script src="google-calendar-config.js" defer></script>
+    <script id="google-identity-services" src="https://accounts.google.com/gsi/client" async defer></script>
+    <script src="app.js" defer></script>
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar" aria-label="Main navigation">
+        <a class="brand" href="#" aria-label="ADOS home">
+          <img class="brand-mark" src="icon-192.png" alt="">
+          <span>ADOS</span>
+        </a>
+        <p class="side-label">YOUR SPACE</p>
+        <nav class="nav-list">
+          <button class="nav-link active" data-view="today" aria-current="page">
+            <img class="nav-icon" src="nav-home.png" alt=""> Today
+          </button>
+          <button class="nav-link" data-view="planner">
+            <img class="nav-icon" src="nav-planner.png" alt=""> Planner
+          </button>
+          <button class="nav-link" data-view="all">
+            <img class="nav-icon" src="nav-all-tasks.png" alt=""> All tasks
+          </button>
+        </nav>
+        <div class="sidebar-note">
+          <span class="note-sparkle" aria-hidden="true">✦</span>
+          <p>Small steps count.<br>You're doing enough.</p>
+        </div>
+        <p class="privacy-note"><span aria-hidden="true">●</span> Your tasks stay on this device</p>
+      </aside>
+
+      <main class="main-content">
+        <header class="topbar">
+          <span class="topbar-date" id="topbar-date"></span>
+          <div class="topbar-actions">
+            <label class="sr-only" for="theme-select">Light color theme</label>
+            <select class="theme-select" id="theme-select">
+              <option value="garden">Garden</option>
+              <option value="lavender">Lavender</option>
+              <option value="sunrise">Sunrise</option>
+              <option value="sky">Sky</option>
+            </select>
+            <button class="install-button" id="install-button" type="button">Install app</button>
+            <span class="topbar-status"><span class="status-dot"></span> A little progress is progress</span>
+          </div>
+        </header>
+
+        <section class="page-section" id="today-view">
+          <div class="greeting-row">
+            <div>
+              <p class="eyebrow">A FRESH PAGE</p>
+              <h1 id="greeting">Good morning</h1>
+              <p class="subheading" id="today-label"></p>
+            </div>
+            <div class="progress-card">
+              <span class="progress-ring" id="progress-ring" aria-hidden="true"><span id="progress-number">0%</span></span>
+              <span class="progress-copy"><strong id="progress-count">0 of 0 done</strong><small>Every little bit adds up</small></span>
+            </div>
+          </div>
+
+          <form class="quick-add" id="task-form">
+            <label class="sr-only" for="task-title">What’s on your mind?</label>
+            <span class="add-symbol" aria-hidden="true">＋</span>
+            <input id="task-title" name="title" type="text" maxlength="120" placeholder="What’s on your mind?" autocomplete="off" required>
+            <div class="form-options">
+              <label class="form-field">
+                <span class="sr-only">Date</span>
+                <span aria-hidden="true">▦</span>
+                <input id="task-date" name="date" type="date" aria-label="Task date">
+              </label>
+              <label class="form-field time-field">
+                <span class="sr-only">Reminder time</span>
+                <span aria-hidden="true">◷</span>
+                <input id="task-time" name="time" type="time" aria-label="Reminder time">
+              </label>
+              <label class="form-field category-field">
+                <span class="sr-only">Category</span>
+                <select id="task-category" name="category" aria-label="Category">
+                  <option value="Personal">Personal</option>
+                  <option value="Work">Work</option>
+                  <option value="Home">Home</option>
+                  <option value="Health">Health</option>
+                </select>
+              </label>
+              <button class="add-button" type="submit">Add task <span aria-hidden="true">↗</span></button>
+            </div>
+          </form>
+
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">YOUR DAY, YOUR PACE</p>
+              <h2>Today’s focus <span class="heading-sparkle" aria-hidden="true">✦</span></h2>
+            </div>
+            <span class="task-count" id="today-task-count">0 tasks</span>
+          </div>
+          <div class="task-list" id="today-task-list" aria-live="polite"></div>
+        </section>
+
+        <section class="page-section hidden" id="planner-view">
+          <div class="page-title">
+            <p class="eyebrow">MAKE ROOM FOR WHAT MATTERS</p>
+            <h1>Your planner</h1>
+            <p class="subheading">A gentle look at what’s ahead. Pick a day to see its plans.</p>
+          </div>
+          <section class="google-connection-card" aria-label="Google Calendar connection">
+            <div class="google-connection-header">
+              <div>
+                <p class="eyebrow">GOOGLE CALENDAR</p>
+                <h2>Bring your calendars together</h2>
+                <p class="google-connection-copy">ADOS tasks sync to your primary Google Calendar. Other Google events appear here as read-only. Add the same Google account in Samsung Calendar to see it there too.</p>
+              </div>
+              <div class="google-actions">
+                <button class="calendar-action-button" id="google-connect" type="button">Connect Google</button>
+                <button class="calendar-action-button secondary" id="google-sync" type="button">Sync now</button>
+                <button class="calendar-action-button secondary" id="google-disconnect" type="button" hidden>Disconnect</button>
+              </div>
+            </div>
+            <p class="google-connection-status" id="google-connection-status" role="status" aria-live="polite"></p>
+            <p class="google-privacy-note">Google access tokens stay in memory, not on this device. Reconnect after reopening the app or when your session expires. <a href="GOOGLE_CALENDAR_SETUP.md" target="_blank" rel="noopener">Set up Google sign-in</a></p>
+          </section>
+          <div class="calendar-connection">
+            <div class="calendar-actions">
+              <button class="calendar-action-button" id="calendar-import-button" type="button">Import .ics</button>
+              <input class="sr-only" id="calendar-import-file" type="file" accept=".ics,text/calendar" multiple tabindex="-1" aria-label="Choose calendar files">
+              <button class="calendar-action-button secondary" id="calendar-export" type="button">Export unfinished tasks</button>
+            </div>
+            <p class="calendar-help">Works with Google Calendar and Samsung Calendar. Import or export .ics files manually; changes don’t sync automatically. Imports one-time event titles and dates; exports unfinished dated tasks.</p>
+          </div>
+          <div class="planner-layout">
+            <section class="calendar-card" aria-label="Monthly calendar">
+              <div class="calendar-header">
+                <h2 id="calendar-month"></h2>
+                <div class="month-controls">
+                  <button class="icon-button" id="previous-month" type="button" aria-label="Previous month">‹</button>
+                  <button class="icon-button" id="next-month" type="button" aria-label="Next month">›</button>
+                </div>
+              </div>
+              <div class="calendar-grid calendar-weekdays" aria-hidden="true">
+                <span>Sun</span><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span>
+              </div>
+              <div class="calendar-grid" id="calendar-days"></div>
+            </section>
+            <section class="selected-day-card">
+              <p class="eyebrow">YOUR PLAN</p>
+              <h2 id="selected-date-heading"></h2>
+              <div class="task-list compact-list" id="planner-task-list" aria-live="polite"></div>
+              <div class="google-events-group hidden" id="google-events-group">
+                <p class="eyebrow">GOOGLE EVENTS</p>
+                <div class="task-list compact-list" id="google-event-list" aria-live="polite"></div>
+              </div>
+              <button class="text-button" id="add-to-date" type="button">＋ Add a task to this day</button>
+            </section>
+          </div>
+        </section>
+
+        <section class="page-section hidden" id="all-view">
+          <div class="page-title">
+            <p class="eyebrow">IT’S ALL IN ONE PLACE</p>
+            <h1>All tasks</h1>
+            <p class="subheading">No pressure to do it all at once. Just take the next small step.</p>
+          </div>
+          <div class="section-heading all-heading">
+            <h2>Still on your list</h2>
+            <span class="task-count" id="all-task-count">0 tasks</span>
+          </div>
+          <div class="task-list" id="all-task-list" aria-live="polite"></div>
+          <div class="section-heading completed-heading">
+            <h2>Already done <span aria-hidden="true">✓</span></h2>
+          </div>
+          <div class="task-list" id="completed-task-list" aria-live="polite"></div>
+        </section>
+
+        <footer class="footer-note">Made for real brains, real days, and starting again. <span aria-hidden="true">♡</span></footer>
+      </main>
+    </div>
+    <div class="toast-region" id="toast-region" role="status" aria-live="polite"></div>
+  </body>
+</html>

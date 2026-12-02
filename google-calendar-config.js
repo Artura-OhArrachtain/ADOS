@@ -1,0 +1,1 @@
+window.DAYLIGHT_GOOGLE_CLIENT_ID = "";
