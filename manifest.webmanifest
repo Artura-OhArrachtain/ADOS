@@ -2,6 +2,7 @@
   "name": "ADOS — your gentle planner",
   "short_name": "ADOS",
   "description": "A gentle, private task planner for real days and real brains.",
+  "id": "./",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
