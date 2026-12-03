@@ -4,8 +4,8 @@ ADOS uses Google's OAuth token flow. The PWA uses Google Identity Services in th
 
 ## Configure the app
 
-1. In Google Cloud Console, create or select a project and enable the **Google Calendar API**.
-2. Configure the OAuth consent screen, set the app name to **ADOS**, and add the accounts that can test the app.
+1. In Google Cloud Console, select the same project as the Calendar Web OAuth client: project number `514393405021` (`ados-bc339`). Enable the **Google Calendar API** in this project.
+2. Configure the OAuth consent screen in this project, set the app name to **ADOS**, add `https://www.googleapis.com/auth/calendar.events.owned` under **Data Access**, and add the Google accounts that will test the app if the app is in Testing status.
 3. Create an OAuth client ID for a **Web application**.
 4. Add each browser app origin to **Authorized JavaScript origins** on the Web client: `https://ados-bc339.web.app` and `https://ados-fmdx.netlify.app`. Add `https://ados.com` only if you own and host it. For local testing, enter the exact scheme, host, and port without a trailing slash. For example, if ADOS is open at `http://127.0.0.1:8000/`, add `http://127.0.0.1:8000`; `127.0.0.1` and `localhost` are different origins. On GitHub Pages, authorize `https://<username>.github.io` without the repository path. A redirect URI is not used by the browser token flow.
 5. Set a **Web application** client ID as `window.DAYLIGHT_GOOGLE_CLIENT_ID` in `google-calendar-config.js`. Set `window.DAYLIGHT_GOOGLE_ANDROID_CLIENT_ID` to a Web application client ID from the same Cloud project; it can reuse the same Web client ID. The native Android plugin requires a Web client ID here, not the Android-type client ID created in the next step. The current Calendar Web client ID belongs to Google Cloud project `514393405021` (project `ados-bc339`); the Firebase Auth Web client in `android/app/src/main/res/values/strings.xml` is a separate client in that project. Client IDs are public; never put a client secret in this file.
@@ -19,7 +19,7 @@ Google may show an unverified-app warning while the consent screen is in testing
 
 If Android sign-in fails with `Auth.Api.Credentials: [16] Account reauth failed` (reported by the plugin as `SIGN_IN_CANCELED`), create or correct an **Android** OAuth client in the same Cloud project (`514393405021`) as the configured Web client. It must match package `com.ados.organizer` and the SHA-1 of the certificate that signed the installed APK. For the debug APK, use `3F:6E:D3:C2:96:E3:7E:46:76:B9:4C:65:FB:4F:9F:A8:71:5B:01:9B`; Play-distributed builds need the Play app-signing SHA-1. The Android client ID itself is not passed to the plugin or added to JavaScript.
 
-If Android sign-in fails with error **28444** (“Developer console is not set up correctly”), also verify the configured Calendar client ID is a **Web application** client ID and is in the same Cloud project as that Android OAuth client.
+If Android sign-in fails with error **28444** (“Developer console is not set up correctly”) after the ID-token credential succeeds, the additional Calendar-scope authorization may be failing. Verify that the Google Calendar API is enabled and `https://www.googleapis.com/auth/calendar.events.owned` is configured for the consent screen in project `514393405021`. Also verify the configured Calendar client ID is a **Web application** client ID and is in the same Cloud project as the Android OAuth client.
 
 ADOS requests `openid`, `email`, and `calendar.events.owned` to identify the account and read/write events on its primary calendar. Google events appear read-only in ADOS; dated ADOS tasks are created or updated as Google Calendar events. Task changes made in Google Calendar are not copied back into ADOS. Samsung Calendar can show the same calendar after the same Google account is added in Samsung Calendar settings.
 

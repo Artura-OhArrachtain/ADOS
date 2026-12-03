@@ -60,6 +60,14 @@ The Android sign-in plugin uses a **Web application** OAuth client ID. ADOS uses
 
 Google Cloud must also have an **Android** OAuth client in the same project, registered for package `com.ados.organizer` and the APK signing certificate SHA-1. For the current debug build, the SHA-1 is `3F:6E:D3:C2:96:E3:7E:46:76:B9:4C:65:FB:4F:9F:A8:71:5B:01:9B`. Release builds need their own Android OAuth client for the release signing certificate.
 
+Firebase Authentication's separate Google sign-in (used for push reminders) also requires the signing SHA-1 to be registered on the Android app in Firebase project settings. Refresh the ignored `android/app/google-services.json` after adding it:
+
+```sh
+npx -y firebase-tools@latest apps:sdkconfig ANDROID 1:514393405021:android:6add37431b6530c4a67fb4 --project ados-bc339 > android/app/google-services.json
+```
+
+The generated file must contain both the matching Android OAuth client and a Web OAuth client. The Calendar client IDs in `google-calendar-config.js` do not replace this Firebase configuration.
+
 In the app, go to **Planner → Connect Google** to sign in. See [Google Calendar sign-in setup](./GOOGLE_CALENDAR_SETUP.md) for details.
 
 ### Push notifications
