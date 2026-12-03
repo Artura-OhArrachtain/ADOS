@@ -5,10 +5,10 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const configSource = await readFile(resolve(projectRoot, "firebase-config.js"), "utf8");
-const projectId = configSource.match(/projectId:\s*"([^"]+)"/)?.[1];
-const vapidKey = configSource.match(/export const vapidKey = "([^"]*)"/)?.[1] || "";
-const configuredApiOrigin = configSource.match(/export const apiBaseUrl = "([^"]*)"/)?.[1] || "";
+const optionsSource = await readFile(resolve(projectRoot, "firebase-options.js"), "utf8");
+const projectId = optionsSource.match(/projectId:\s*"([^"]+)"/)?.[1];
+const vapidKey = optionsSource.match(/export const vapidKey = "([^"]*)"/)?.[1] || "";
+const configuredApiOrigin = optionsSource.match(/export const apiBaseUrl = "([^"]*)"/)?.[1] || "";
 const apiOrigin = process.env.ADOS_API_BASE_URL || configuredApiOrigin;
 const appOrigin = process.env.ADOS_APP_ORIGIN || "https://ados-bc339.web.app";
 const failures = [];

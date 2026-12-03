@@ -9,15 +9,15 @@ The backend registers device tokens, synchronizes reminders for each device, and
 1. In project `ados-bc339`, enable **Authentication → Sign-in method → Google**.
 2. Add `ados-bc339.web.app` under **Authentication → Settings → Authorized domains**. Add `ados.com` only after you own and host the app there. For local browser development, add `127.0.0.1`. This is separate from the Google OAuth client's **Authorized JavaScript origins**.
 3. Enable **Cloud Messaging** and the **Firebase Installations API** and **FCM Registration API** in the project.
-4. In **Project settings → Cloud Messaging → Web configuration → Web push certificates**, copy the complete VAPID **public** key into `vapidKey` in `firebase-config.js`. If a key pair already exists, use its existing public key instead of generating another one. The public key must decode to a 65-byte uncompressed P-256 point (first byte `0x04`); the current value passes this format check. Confirm it is the public key for `ados-bc339`. Never copy or publish the VAPID private key. This key is for web push; Android FCM does not use it.
+4. In **Project settings → Cloud Messaging → Web configuration → Web push certificates**, copy the complete VAPID **public** key into `vapidKey` in `firebase-options.js`. If a key pair already exists, use its existing public key instead of generating another one. The public key must decode to a 65-byte uncompressed P-256 point (first byte `0x04`); the current value passes this format check. Confirm it is the public key for `ados-bc339`. Never copy or publish the VAPID private key. This key is for web push; Android FCM does not use it.
 5. In **Project settings → General**, register an Android app with package name `com.ados.organizer`. Add the debug signing SHA-1 (`3F:6E:D3:C2:96:E3:7E:46:76:B9:4C:65:FB:4F:9F:A8:71:5B:01:9B`) and any release/Play signing SHA-1 values. Enable Google as an Authentication provider, then download the matching `google-services.json`.
 6. Put that Android configuration file at `android/app/google-services.json`. It is ignored by Git and must be obtained from the Firebase project; do not substitute a Web config file.
 
 The currently supplied Android file matches the package and Firebase project, but its `oauth_client` list is empty. The Firebase project's Web client ID is explicitly configured as Android's `default_web_client_id` in `android/app/src/main/res/values/strings.xml`. Google sign-in still requires Google to be enabled as a Firebase Authentication provider and the Android package/SHA-1 OAuth client to be registered in the same Google Cloud project. After that setup, download a refreshed config from Firebase.
 
-The Firebase Web config in `firebase-config.js` identifies project number `514393405021`. The supplied Google Calendar OAuth IDs start with project number `1046403182241`, so they belong to a different Google Cloud project and must not be used for Firebase Authentication. The Firebase Web client ID supplied for project `ados-bc339` is used by the native Firebase Authentication plugin; the separate Android OAuth client must also be registered for package `com.ados.organizer` and the signing SHA-1.
+The Firebase Web config in `firebase-options.js` identifies project number `514393405021`. The supplied Google Calendar OAuth IDs start with project number `1046403182241`, so they belong to a different Google Cloud project and must not be used for Firebase Authentication. The Firebase Web client ID supplied for project `ados-bc339` is used by the native Firebase Authentication plugin; the separate Android OAuth client must also be registered for package `com.ados.organizer` and the signing SHA-1.
 
-The Firebase Web config and VAPID public key in `firebase-config.js` are client-side values, not server credentials. Never put a Firebase service-account private key in the web app.
+The Firebase Web config and VAPID public key in `firebase-options.js` are client-side values, not server credentials. Never put a Firebase service-account private key in the web app.
 
 ## Configure and deploy the API
 
@@ -36,7 +36,7 @@ Set these Vercel environment variables:
 - `ALLOWED_ORIGINS`: comma-separated exact origins: `https://ados-bc339.web.app,https://localhost`. Add `https://ados.com` only after you own and host the app there. Add local development origins if needed: `http://127.0.0.1:8000,http://localhost:8000,capacitor://localhost`. Do not include paths or trailing slashes.
 - `CRON_SECRET`: a randomly generated secret of at least 32 characters used only by the reminder scheduler. Add the same value as a GitHub Actions repository secret; do not commit it.
 
-`ados-bc339.web.app` (and `ados.com` if you own and host it) are app origins, not the backend URL. After deploying the API, set `apiBaseUrl` in `firebase-config.js` to the Vercel API origin only, then rebuild and publish the web app/APK. Do not include `/api` in the base URL.
+`ados-bc339.web.app` (and `ados.com` if you own and host it) are app origins, not the backend URL. After deploying the API, set `apiBaseUrl` in `firebase-options.js` to the Vercel API origin only, then rebuild and publish the web app/APK. Do not include `/api` in the base URL.
 
 The repository does not contain Vercel credentials or the Firebase Admin private key. Configure and deploy the project from the Vercel dashboard (or an authenticated Vercel CLI session); do not commit credentials or paste them into chat. Rotate any service-account key that has previously been exposed, then add only the replacement to Vercel's encrypted environment variables.
 
@@ -55,7 +55,7 @@ The app sends each device's incomplete tasks with a date and time after that dev
 
 ## Enable notifications
 
-1. Set the deployed API origin in `firebase-config.js`, rebuild the web assets with `npm run build:web`, and for Android run `npm run android:debug`.
+1. Set the deployed API origin in `firebase-options.js`, rebuild the web assets with `npm run build:web`, and for Android run `npm run android:debug`.
 2. In ADOS Planner, choose **Sign in for reminders**. This Firebase sign-in is separate from Google Calendar access.
 3. Choose **Enable notifications** and grant the OS/browser permission.
 4. Check the `fcm_tokens` and `scheduled_reminders` Firestore collections. Device tokens are keyed by a SHA-256 hash and associated with the verified Firebase Auth UID and device ID. Reminder requests require a Firebase ID token; the API does not accept a client-supplied user ID.

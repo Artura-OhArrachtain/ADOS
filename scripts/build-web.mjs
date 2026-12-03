@@ -9,6 +9,8 @@ const webAssets = [
   "index.html",
   "styles.css",
   "app.js",
+  "firebase-config.js",
+  "firebase-options.js",
   "native-google-auth.js",
   "google-calendar-config.js",
   "GOOGLE_CALENDAR_SETUP.md",

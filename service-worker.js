@@ -1,14 +1,16 @@
-import { firebaseConfig } from "./firebase-config.js";
+import { firebaseConfig } from "./firebase-options.js";
 import { getApps, initializeApp } from "firebase/app";
 import { getMessaging, onBackgroundMessage } from "firebase/messaging/sw";
 
-const CACHE_NAME = "daylight-shell-v21";
+const CACHE_NAME = "daylight-shell-v22";
 const APP_SHELL = [
   "./",
   "./index.html",
   "./styles.css",
   "./app.js",
   "./auth.js",
+  "./firebase-config.js",
+  "./firebase-options.js",
   "./native-google-auth.js",
   "./google-calendar-config.js",
   "./GOOGLE_CALENDAR_SETUP.md",

@@ -1,11 +1,9 @@
 import { Capacitor } from "@capacitor/core";
 import { FirebaseAuthentication } from "@capacitor-firebase/authentication";
 import { PushNotifications } from "@capacitor/push-notifications";
-import { getApp, getApps, initializeApp } from "firebase/app";
-import { getMessaging, getToken, isSupported, onMessage } from "firebase/messaging";
-import { apiBaseUrl, firebaseConfig, vapidKey } from "./firebase-config.js";
+import { getToken, onMessage } from "firebase/messaging";
+import { apiBaseUrl, app as firebaseApp, getMessagingService, vapidKey } from "./firebase-config.js";
 
-const firebaseApp = getApps().length ? getApp() : initializeApp(firebaseConfig);
 const DEVICE_ID_KEY = "ados.push.device-id.v1";
 const DEVICE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const signInButton = document.querySelector("#push-sign-in");
@@ -51,14 +49,14 @@ function announcePushReminder(title, message, taskId) {
 function getApiEndpoint(path) {
   const configuredBase = apiBaseUrl.trim();
   if (!configuredBase) {
-    throw new Error("Set the ADOS API URL in firebase-config.js before enabling push notifications.");
+    throw new Error("Set the ADOS API URL in firebase-options.js before enabling push notifications.");
   }
 
   let base;
   try {
     base = new URL(configuredBase);
   } catch {
-    throw new Error("The ADOS API URL in firebase-config.js is invalid.");
+    throw new Error("The ADOS API URL in firebase-options.js is invalid.");
   }
 
   const isLoopback = base.hostname === "localhost" || base.hostname === "127.0.0.1";
@@ -164,10 +162,11 @@ function updateAuthUi(user) {
 }
 
 async function getWebMessaging() {
-  if (!await isSupported()) {
+  const messaging = await getMessagingService();
+  if (!messaging) {
     throw new Error("Push notifications aren’t supported in this browser.");
   }
-  return getMessaging(firebaseApp);
+  return messaging;
 }
 
 function validateVapidPublicKey() {

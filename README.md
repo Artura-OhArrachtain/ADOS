@@ -35,11 +35,10 @@ For production hosting, serve the files over HTTPS. The browser version remains 
 
 ### Firebase Hosting
 
-The Firebase Hosting target publishes the generated `www/` app build to project `ados-bc339`. After authenticating with Firebase CLI, run:
+Firebase Hosting publishes the generated `www/` app build to project `ados-bc339`. After installing/authenticating with Firebase CLI, run:
 
 ```sh
-npm run build:web
-firebase deploy --only hosting
+npm run firebase:deploy
 ```
 
 The `ados-bc339.web.app` site currently needs this deployment; `ados.com` is parked for sale and should not be used unless you own it.

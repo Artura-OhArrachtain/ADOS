@@ -1,14 +1,22 @@
-export const firebaseConfig = Object.freeze({
-  apiKey: "AIzaSyDv9JawDGNz5XBlHGB5N426XlUrajKwXuc",
-  authDomain: "ados-bc339.firebaseapp.com",
-  projectId: "ados-bc339",
-  storageBucket: "ados-bc339.firebasestorage.app",
-  messagingSenderId: "514393405021",
-  appId: "1:514393405021:web:84c6c1f4e3bb228da67fb4",
-  measurementId: "G-MZN5FQH508"
-});
+import { getAnalytics, isSupported as isAnalyticsSupported } from "firebase/analytics";
+import { getApp, getApps, initializeApp } from "firebase/app";
+import { getAuth } from "firebase/auth";
+import { getFirestore } from "firebase/firestore";
+import { getMessaging, isSupported as isMessagingSupported } from "firebase/messaging";
+import { apiBaseUrl, firebaseConfig, vapidKey } from "./firebase-options.js";
 
-export const vapidKey = "BMebIDw966qOa45lb46JFf6nr4qG9-fEn1iwoEfO8B40act2fRlTOXvw8z8fEgrRbcVUjHom2DbAnsnLgumVTmY";
+export { apiBaseUrl, firebaseConfig, vapidKey };
 
-// Set this to the deployed Vercel API origin; use http://127.0.0.1:3000 locally.
-export const apiBaseUrl = "";
+export const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
+export const auth = getAuth(app);
+export const firestore = getFirestore(app);
+
+export async function getAnalyticsService() {
+  if (!await isAnalyticsSupported()) return null;
+  return getAnalytics(app);
+}
+
+export async function getMessagingService() {
+  if (!await isMessagingSupported()) return null;
+  return getMessaging(app);
+}
