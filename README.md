@@ -33,6 +33,17 @@ Open <http://127.0.0.1:8000>. A local web server is required for PWA service-wor
 
 For production hosting, serve the files over HTTPS. The browser version remains dependency-free.
 
+### Firebase Hosting
+
+The Firebase Hosting target publishes the generated `www/` app build to project `ados-bc339`. After authenticating with Firebase CLI, run:
+
+```sh
+npm run build:web
+firebase deploy --only hosting
+```
+
+The `ados-bc339.web.app` site currently needs this deployment; `ados.com` is parked for sale and should not be used unless you own it.
+
 ## Android app
 
 The Android project uses Capacitor 8, which compiles its Android modules for Java 21. Install Node.js 22+, JDK 21+, Android Studio, and the Android SDK required by the generated Gradle project. If `JAVA_HOME` or `ANDROID_HOME` is set, make sure each points to a valid installed location. In Android Studio, set **Settings → Build, Execution, Deployment → Build Tools → Gradle → Gradle JDK** to JDK 21 as well; the IDE may use a different JDK than your terminal. From the project directory:
@@ -55,6 +66,8 @@ In the app, go to **Planner → Connect Google** to sign in. See [Google Calenda
 ### Push notifications
 
 ADOS can register web/PWA and Android devices for Firebase Cloud Messaging after the user signs in and grants notification permission. Incomplete task reminders are synchronized to the backend and sent at their due time (scheduler checks every five minutes). Set up Firebase, the Vercel API, GitHub Actions secrets, and the Android app configuration using [Push notification setup](./PUSH_NOTIFICATIONS_SETUP.md). Push tokens are stored against a verified Firebase user; service-account credentials remain server-side.
+
+After deployment, run `npm run test:integrations` for API, Firebase Auth, Calendar, and optional FCM delivery smoke checks. See the push setup guide for required local environment variables and the opt-in test notification.
 
 ## Google Calendar
 

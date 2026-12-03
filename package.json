@@ -8,6 +8,7 @@
   },
   "scripts": {
     "build:web": "node scripts/build-web.mjs",
+    "test:integrations": "node scripts/integration-smoke.mjs",
     "android:sync": "npm run build:web && cap sync android",
     "android:debug": "npm run android:sync && cd android && ./gradlew assembleDebug",
     "backend:start": "npm --prefix ados-backend start"

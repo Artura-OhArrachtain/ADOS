@@ -74,6 +74,22 @@ test("answers allowed preflight requests without authentication", async () => {
   assert.equal(response.ended, true);
 });
 
+test("allows the configured ADOS hosting origins by default", async () => {
+  const previousOrigins = process.env.ALLOWED_ORIGINS;
+  delete process.env.ALLOWED_ORIGINS;
+  try {
+    for (const origin of ["https://ados-bc339.web.app"]) {
+      const response = createResponse();
+      await registerToken(createRequest({ method: "OPTIONS", origin }), response);
+      assert.equal(response.statusCode, 204);
+      assert.equal(response.headers["access-control-allow-origin"], origin);
+    }
+  } finally {
+    if (previousOrigins === undefined) delete process.env.ALLOWED_ORIGINS;
+    else process.env.ALLOWED_ORIGINS = previousOrigins;
+  }
+});
+
 test("rejects origins not in the CORS allowlist", async () => {
   const response = createResponse();
   await registerToken(createRequest({

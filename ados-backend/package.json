@@ -4,7 +4,7 @@
   "description": "Authenticated FCM token API for ADOS",
   "main": "server.js",
   "engines": {
-    "node": ">=22"
+    "node": "22.x"
   },
   "scripts": {
     "start": "node server.js",

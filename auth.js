@@ -170,10 +170,29 @@ async function getWebMessaging() {
   return getMessaging(firebaseApp);
 }
 
+function validateVapidPublicKey() {
+  const base64 = vapidKey.replace(/=+$/, "").replace(/-/g, "+").replace(/_/g, "/");
+  if (!/^[A-Za-z0-9+/]+$/.test(base64)) {
+    throw new Error("The Firebase VAPID public key is invalid; copy it from Firebase Console.");
+  }
+
+  const padded = base64 + "=".repeat((4 - base64.length % 4) % 4);
+  let decoded;
+  try {
+    decoded = atob(padded);
+  } catch {
+    throw new Error("The Firebase VAPID public key is invalid; copy it from Firebase Console.");
+  }
+  if (decoded.length !== 65 || decoded.charCodeAt(0) !== 4) {
+    throw new Error("The Firebase VAPID public key is incomplete; copy the full key from Firebase Console.");
+  }
+}
+
 async function registerWebToken({ requestPermission }) {
   if (!window.isSecureContext || !("serviceWorker" in navigator)) {
     throw new Error("Web push requires HTTPS (or localhost) and service-worker support.");
   }
+  validateVapidPublicKey();
   getApiEndpoint("register-fcm-token");
   if (!("Notification" in window)) {
     throw new Error("This browser doesn’t support notifications.");

@@ -8,7 +8,7 @@ export const firebaseConfig = Object.freeze({
   measurementId: "G-MZN5FQH508"
 });
 
-export const vapidKey = "BElkB9WMiHOT_GhqsmCkAtNkxrz7kq7RD9sIKcRM636siVHcgHXIc7L0_k3vKCk14N4FF94mvb_OmjSA_6xiE";
+export const vapidKey = "BMebIDw966qOa45lb46JFf6nr4qG9-fEn1iwoEfO8B40act2fRlTOXvw8z8fEgrRbcVUjHom2DbAnsnLgumVTmY";
 
 // Set this to the deployed Vercel API origin; use http://127.0.0.1:3000 locally.
 export const apiBaseUrl = "";
