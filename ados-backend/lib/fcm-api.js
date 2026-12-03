@@ -5,6 +5,7 @@ const { FieldValue, getAdminServices } = require("./firebase-admin");
 
 const DEFAULT_ALLOWED_ORIGINS = [
   "https://ados-bc339.web.app",
+  "https://ados-fmdx.netlify.app",
   "http://127.0.0.1:8000",
   "http://localhost:8000",
   "https://localhost",
@@ -21,10 +22,10 @@ const INVALID_AUTH_CODES = new Set([
 
 function applyCors(req, res) {
   const origin = req.headers.origin;
-  const allowedOrigins = (process.env.ALLOWED_ORIGINS || DEFAULT_ALLOWED_ORIGINS.join(","))
-    .split(",")
-    .map((value) => value.trim())
-    .filter(Boolean);
+  const configuredOrigins = process.env.ALLOWED_ORIGINS || DEFAULT_ALLOWED_ORIGINS.join(",");
+  const allowedOrigins = [...configuredOrigins.split(","), process.env.CORS_ORIGIN]
+    .filter((value) => typeof value === "string" && value.trim())
+    .map((value) => value.trim());
 
   res.setHeader("Vary", "Origin");
   if (!origin) return true;

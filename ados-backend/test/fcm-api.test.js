@@ -76,9 +76,11 @@ test("answers allowed preflight requests without authentication", async () => {
 
 test("allows the configured ADOS hosting origins by default", async () => {
   const previousOrigins = process.env.ALLOWED_ORIGINS;
+  const previousCorsOrigin = process.env.CORS_ORIGIN;
   delete process.env.ALLOWED_ORIGINS;
+  delete process.env.CORS_ORIGIN;
   try {
-    for (const origin of ["https://ados-bc339.web.app"]) {
+    for (const origin of ["https://ados-bc339.web.app", "https://ados-fmdx.netlify.app"]) {
       const response = createResponse();
       await registerToken(createRequest({ method: "OPTIONS", origin }), response);
       assert.equal(response.statusCode, 204);
@@ -87,6 +89,29 @@ test("allows the configured ADOS hosting origins by default", async () => {
   } finally {
     if (previousOrigins === undefined) delete process.env.ALLOWED_ORIGINS;
     else process.env.ALLOWED_ORIGINS = previousOrigins;
+    if (previousCorsOrigin === undefined) delete process.env.CORS_ORIGIN;
+    else process.env.CORS_ORIGIN = previousCorsOrigin;
+  }
+});
+
+test("adds CORS_ORIGIN to an explicit ALLOWED_ORIGINS list", async () => {
+  const previousOrigins = process.env.ALLOWED_ORIGINS;
+  const previousCorsOrigin = process.env.CORS_ORIGIN;
+  process.env.ALLOWED_ORIGINS = "https://ados-bc339.web.app";
+  process.env.CORS_ORIGIN = "https://ados-fmdx.netlify.app";
+  try {
+    const response = createResponse();
+    await registerToken(createRequest({
+      method: "OPTIONS",
+      origin: "https://ados-fmdx.netlify.app"
+    }), response);
+    assert.equal(response.statusCode, 204);
+    assert.equal(response.headers["access-control-allow-origin"], "https://ados-fmdx.netlify.app");
+  } finally {
+    if (previousOrigins === undefined) delete process.env.ALLOWED_ORIGINS;
+    else process.env.ALLOWED_ORIGINS = previousOrigins;
+    if (previousCorsOrigin === undefined) delete process.env.CORS_ORIGIN;
+    else process.env.CORS_ORIGIN = previousCorsOrigin;
   }
 });
 
