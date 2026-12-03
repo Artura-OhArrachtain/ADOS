@@ -6,6 +6,9 @@
   "plugins": {
     "CapacitorHttp": {
       "enabled": true
+    },
+    "FirebaseAuthentication": {
+      "providers": ["google.com"]
     }
   }
 }

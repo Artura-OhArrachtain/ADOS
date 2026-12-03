@@ -9,6 +9,9 @@ Thumbs.db
 .env.*
 !.env.example
 *.local
+serviceAccountKey.json
+*-firebase-adminsdk-*.json
+android/app/google-services.json
 
 # Dependencies and generated output
 node_modules/

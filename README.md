@@ -12,6 +12,7 @@ ADOS is a free, ADHD-friendly task organizer and planner. It is a local-first we
 - Install the Android APK directly; tasks and preferences remain on the device.
 - Import and export calendar events with `.ics` files.
 - **Optionally connect Google Calendar**: dated ADOS tasks sync to the primary calendar, while Google-only events are shown read-only.
+- Optional Firebase sign-in and push reminders for browser/PWA and Android; device task schedules are synchronized to a secured backend and checked every five minutes by GitHub Actions.
 
 ## 🆕 New: SVG Optimizations
 
@@ -51,6 +52,10 @@ Google Cloud must also have an **Android** OAuth client in the same project, reg
 
 In the app, go to **Planner → Connect Google** to sign in. See [Google Calendar sign-in setup](./GOOGLE_CALENDAR_SETUP.md) for details.
 
+### Push notifications
+
+ADOS can register web/PWA and Android devices for Firebase Cloud Messaging after the user signs in and grants notification permission. Incomplete task reminders are synchronized to the backend and sent at their due time (scheduler checks every five minutes). Set up Firebase, the Vercel API, GitHub Actions secrets, and the Android app configuration using [Push notification setup](./PUSH_NOTIFICATIONS_SETUP.md). Push tokens are stored against a verified Firebase user; service-account credentials remain server-side.
+
 ## Google Calendar
 
 Google sign-in is optional and disabled until you configure an OAuth client ID. Follow [Google Calendar sign-in setup](./GOOGLE_CALENDAR_SETUP.md).
@@ -59,7 +64,7 @@ Google sign-in is optional and disabled until you configure an OAuth client ID. 
 
 ## Privacy and data
 
-Tasks and theme preferences are stored in the browser's local storage and are not backed up or shared between devices automatically. In-app reminders only appear while the app is open. If Google Calendar is connected, dated tasks are sent to the connected Google account; the short-lived access token stays in memory and is not saved.
+Tasks and theme preferences are stored in the browser's local storage and are not backed up or shared between devices automatically. If push notifications are enabled, incomplete task titles and due times are sent to Firebase for scheduled delivery to that device. In-app reminders also appear while ADOS is open. If Google Calendar is connected, dated tasks are sent to the connected Google account; the short-lived access token stays in memory and is not saved.
 
 ## Contributing
 

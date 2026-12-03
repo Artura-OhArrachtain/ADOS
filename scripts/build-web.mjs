@@ -13,7 +13,6 @@ const webAssets = [
   "google-calendar-config.js",
   "GOOGLE_CALENDAR_SETUP.md",
   "manifest.webmanifest",
-  "service-worker.js",
   "icon-180.png",
   "icon-192.png",
   "icon-512.png",
@@ -39,6 +38,26 @@ await build({
   bundle: true,
   platform: "browser",
   format: "iife",
+  target: "es2020",
+  minify: true
+});
+
+await build({
+  entryPoints: [resolve(projectRoot, "auth.js")],
+  outfile: resolve(outputDirectory, "auth.js"),
+  bundle: true,
+  platform: "browser",
+  format: "iife",
+  target: "es2020",
+  minify: true
+});
+
+await build({
+  entryPoints: [resolve(projectRoot, "service-worker.js")],
+  outfile: resolve(outputDirectory, "service-worker.js"),
+  bundle: true,
+  platform: "browser",
+  format: "esm",
   target: "es2020",
   minify: true
 });

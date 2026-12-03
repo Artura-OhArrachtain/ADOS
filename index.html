@@ -16,6 +16,7 @@
     <script id="google-identity-services" src="https://accounts.google.com/gsi/client" async defer></script>
     <script src="native-google-auth.js" defer></script>
     <script src="app.js" defer></script>
+    <script src="auth.js" defer></script>
   </head>
   <body>
     <div class="app-shell">
@@ -132,6 +133,21 @@
             <p class="google-connection-status" id="google-connection-status" role="status" aria-live="polite"></p>
             <p class="google-privacy-note">Google access tokens stay in memory, not on this device. Reconnect after reopening the app or when your session expires. <a href="GOOGLE_CALENDAR_SETUP.md" target="_blank" rel="noopener">Set up Google sign-in</a></p>
           </section>
+          <section class="google-connection-card" aria-label="Push reminder settings">
+            <div class="google-connection-header">
+              <div>
+                <p class="eyebrow">PUSH REMINDERS</p>
+                <h2>Get reminders when ADOS is closed</h2>
+                <p class="google-connection-copy">Sign in and enable notifications on this device. Permission is requested only when you choose to enable them.</p>
+              </div>
+              <div class="google-actions">
+                <button class="calendar-action-button" id="push-sign-in" type="button">Sign in for reminders</button>
+                <button class="calendar-action-button secondary" id="push-enable" type="button" disabled>Enable notifications</button>
+                <button class="calendar-action-button secondary" id="push-sign-out" type="button" hidden>Sign out</button>
+              </div>
+            </div>
+            <p class="google-connection-status" id="push-connection-status" role="status" aria-live="polite">Checking notification sign-in…</p>
+          </section>
           <div class="calendar-connection">
             <div class="calendar-actions">
               <button class="calendar-action-button" id="calendar-import-button" type="button">Import .ics</button>
@@ -189,35 +205,4 @@
     </div>
     <div class="toast-region" id="toast-region" role="status" aria-live="polite"></div>
   </body>
-<script src="auth.js" defer></script>
-<div id="google-auth-panel">
-  <div id="auth-panel-content">
-    <!-- Content will be filled by JavaScript -->
-  </div>
-</div>
-<script>
-  // Initialize auth state on page load
-  document.addEventListener('DOMContentLoaded', () => {
-    const authPanel = document.getElementById('google-auth-panel');
-    const authPanelContent = document.getElementById('auth-panel-content');
-    
-    const isLoggedIn = localStorage.getItem('googleIsLoggedIn') === 'true';
-    const userDisplayName = localStorage.getItem('googleDisplayName') || 'Guest';
-    const userId = localStorage.getItem('googleUserId') || '';
-    
-    if (isLoggedIn) {
-      authPanelContent.innerHTML = `
-        <div class="user-panel">
-          <span>${userDisplayName}</span>
-          <button class="small-btn" onclick="logoutGoogle()">Sign Out</button>
-        </div>
-      `;
-    } else {
-      authPanelContent.innerHTML = `
-        <button class="auth-btn" onclick="loginWithGoogle()">Connect Google</button>
-      `;
-    }
-  });
-</script>
-</body>
 </html>

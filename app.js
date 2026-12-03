@@ -66,11 +66,32 @@ function loadTasks() {
 function saveTasks() {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(tasks));
+    window.dispatchEvent(new Event("ados:tasks-changed"));
   } catch (error) {
     console.error("Could not save tasks on this device.", error);
     showToast("Your changes couldn’t be saved", "Check your browser’s storage settings and try again.");
   }
 }
+
+window.ADOSGetTasks = () => tasks.map((task) => ({
+  id: task.id,
+  title: task.title,
+  date: task.date,
+  time: task.time,
+  completed: task.completed
+}));
+
+window.addEventListener("ados:push-reminder", (event) => {
+  const taskId = event.detail?.taskId;
+  if (typeof taskId !== "string") return;
+  const task = tasks.find((item) => item.id === taskId);
+  if (!task) return;
+
+  event.preventDefault();
+  if (remindedTasks.has(taskId)) return;
+  remindedTasks.add(taskId);
+  showToast("A gentle reminder", task.title);
+});
 
 function loadGoogleAccountEmail() {
   try {
@@ -1176,8 +1197,13 @@ window.addEventListener("appinstalled", () => {
   installButton.disabled = true;
 });
 
+window.addEventListener("ados:toast", (event) => {
+  const { title, message } = event.detail || {};
+  if (typeof title === "string" && typeof message === "string") showToast(title, message);
+});
+
 if (!isNativeApp() && window.isSecureContext && "serviceWorker" in navigator) {
-  navigator.serviceWorker.register("./service-worker.js").catch((error) => {
+  navigator.serviceWorker.register("./service-worker.js", { type: "module" }).catch((error) => {
     console.error("Could not enable offline app support.", error);
   });
 }
