@@ -6,6 +6,7 @@ ADOS is a free, ADHD-friendly task organizer and planner. It is a local-first we
 
 - Capture tasks with dates, reminder times, and categories.
 - Organize work in Today, Planner, and All Tasks views.
+- Unfinished dated tasks move to the current day when their day has passed; completed and undated tasks stay put. Reminder times are retained.
 - Choose from four light themes.
 - Get in-app reminders while ADOS is open.
 - Install the app on supported desktop and mobile browsers; the app shell is cached for offline use.
@@ -85,6 +86,8 @@ Google sign-in is optional and disabled until you configure an OAuth client ID. 
 ## Privacy and data
 
 Tasks and theme preferences are stored in the browser's local storage and are not backed up or shared between devices automatically. If push notifications are enabled, incomplete task titles and due times are sent to Firebase for scheduled delivery to that device. In-app reminders also appear while ADOS is open. If Google Calendar is connected, dated tasks are sent to the connected Google account; the short-lived access token stays in memory and is not saved.
+
+Rollover happens on the device while ADOS is open or when it is reopened, using the device's local date. Google Calendar and push reminder schedules update when the app can sync; they do not roll over independently while the app is closed.
 
 ## Contributing
 

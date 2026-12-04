@@ -2,7 +2,7 @@ import { firebaseConfig } from "./firebase-options.js";
 import { getApps, initializeApp } from "firebase/app";
 import { getMessaging, onBackgroundMessage } from "firebase/messaging/sw";
 
-const CACHE_NAME = "daylight-shell-v22";
+const CACHE_NAME = "daylight-shell-v23";
 const APP_SHELL = [
   "./",
   "./index.html",

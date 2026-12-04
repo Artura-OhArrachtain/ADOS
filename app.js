@@ -6,8 +6,8 @@ const GOOGLE_ACCOUNT_KEY = "daylight.google.email.v1";
 const GOOGLE_DELETE_QUEUE_KEY = "daylight.google.delete-queue.v1";
 const GOOGLE_CALENDAR_SCOPE = "https://www.googleapis.com/auth/calendar.events.owned";
 const THEMES = ["garden", "lavender", "sunrise", "sky"];
-const today = new Date();
-const todayKey = toDateKey(today);
+let today = new Date();
+let todayKey = toDateKey(today);
 const remindedTasks = new Set();
 let tasks = loadTasks();
 let selectedDate = todayKey;
@@ -64,6 +64,7 @@ function loadTasks() {
 }
 
 function saveTasks() {
+  rollOverTasks();
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(tasks));
     window.dispatchEvent(new Event("ados:tasks-changed"));
@@ -71,6 +72,18 @@ function saveTasks() {
     console.error("Could not save tasks on this device.", error);
     showToast("Your changes couldn’t be saved", "Check your browser’s storage settings and try again.");
   }
+}
+
+function rollOverTasks() {
+  let changed = false;
+  for (const task of tasks) {
+    if (!task.completed && /^\d{4}-\d{2}-\d{2}$/.test(task.date) && task.date < todayKey) {
+      task.date = todayKey;
+      remindedTasks.delete(task.id);
+      changed = true;
+    }
+  }
+  return changed;
 }
 
 window.ADOSGetTasks = () => tasks.map((task) => ({
@@ -943,6 +956,14 @@ async function syncGoogleCalendar({ quiet = false } = {}) {
         let event = matchesAccount
           ? managedEvents.get(task.id) || events.find((item) => item.id === task.googleEventId)
           : null;
+        if (!event && matchesAccount && task.googleEventId) {
+          try {
+            event = await googleApiRequest(`calendars/primary/events/${encodeURIComponent(task.googleEventId)}`);
+          } catch (error) {
+            if (error.status !== 404 && error.status !== 410) throw error;
+          }
+          if (event?.status === "cancelled") event = null;
+        }
         const body = googleEventBody(task);
 
         if (event) {
@@ -1037,8 +1058,9 @@ function scheduleGoogleSync() {
     return;
   }
   window.clearTimeout(googleSyncTimer);
-  googleSyncTimer = window.setTimeout(() => {
-    void syncGoogleCalendar({ quiet: true });
+  googleSyncTimer = window.setTimeout(async () => {
+    if (googleSyncPromise) await googleSyncPromise;
+    await syncGoogleCalendar({ quiet: true });
   }, 800);
 }
 
@@ -1090,6 +1112,7 @@ function showToast(title, message) {
 }
 
 function checkReminders() {
+  refreshDay();
   const now = new Date();
   for (const task of tasks) {
     if (task.completed || !task.date || !task.time || remindedTasks.has(task.id)) continue;
@@ -1101,8 +1124,37 @@ function checkReminders() {
   }
 }
 
+function updateTodayLabels() {
+  const dateText = today.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
+  document.querySelector("#topbar-date").textContent = dateText;
+  document.querySelector("#today-label").textContent = `${dateText} · One thing at a time.`;
+  const hour = today.getHours();
+  document.querySelector("#greeting").textContent = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
+}
+
+function refreshDay() {
+  const now = new Date();
+  const currentKey = toDateKey(now);
+  if (currentKey === todayKey) return;
+  const previousKey = todayKey;
+  today = now;
+  todayKey = currentKey;
+  if (selectedDate === previousKey) {
+    selectedDate = currentKey;
+    visibleMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+  }
+  if (taskDateInput.value === previousKey) taskDateInput.value = currentKey;
+  updateTodayLabels();
+  if (rollOverTasks()) {
+    saveTasks();
+    scheduleGoogleSync();
+  }
+  render();
+}
+
 taskForm.addEventListener("submit", (event) => {
   event.preventDefault();
+  refreshDay();
   const title = taskTitleInput.value.trim();
   if (!title) {
     taskTitleInput.focus();
@@ -1260,6 +1312,7 @@ document.addEventListener("change", (event) => {
   if (!(target instanceof HTMLInputElement) || target.dataset.action !== "toggle") return;
   const task = tasks.find((item) => item.id === target.dataset.id);
   if (!task) return;
+  refreshDay();
   task.completed = target.checked;
   saveTasks();
   render();
@@ -1280,11 +1333,7 @@ document.addEventListener("click", (event) => {
 });
 
 function initialize() {
-  const dateText = today.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
-  document.querySelector("#topbar-date").textContent = dateText;
-  document.querySelector("#today-label").textContent = `${dateText} · One thing at a time.`;
-  const hour = today.getHours();
-  document.querySelector("#greeting").textContent = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
+  updateTodayLabels();
   if (window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true) {
     installButton.textContent = "App installed";
     installButton.disabled = true;
@@ -1292,9 +1341,14 @@ function initialize() {
   applyTheme(loadTheme());
   updateGoogleConnectionUI();
   taskDateInput.value = todayKey;
+  if (rollOverTasks()) saveTasks();
   render();
   checkReminders();
   window.setInterval(checkReminders, 30_000);
 }
+
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) checkReminders();
+});
 
 initialize();
