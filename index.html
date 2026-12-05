@@ -17,6 +17,7 @@
     <script src="native-google-auth.js" defer></script>
     <script src="app.js" defer></script>
     <script src="auth.js" defer></script>
+    <script src="azure-sync.js" defer></script>
   </head>
   <body>
     <div class="app-shell">
@@ -41,7 +42,7 @@
           <span class="note-sparkle" aria-hidden="true">✦</span>
           <p>Small steps count.<br>You're doing enough.</p>
         </div>
-        <p class="privacy-note"><span aria-hidden="true">●</span> Your tasks stay on this device</p>
+        <p class="privacy-note"><span aria-hidden="true">●</span> Tasks are stored on this device and sync when signed in</p>
       </aside>
 
       <main class="main-content">
@@ -138,7 +139,7 @@
               <div>
                 <p class="eyebrow">PUSH REMINDERS</p>
                 <h2>Get reminders when ADOS is closed</h2>
-                <p class="google-connection-copy">Sign in and enable notifications on this device. Permission is requested only when you choose to enable them.</p>
+                <p class="google-connection-copy" id="reminder-copy">Sign in and enable notifications on this device. Permission is requested only when you choose to enable them.</p>
               </div>
               <div class="google-actions">
                 <button class="calendar-action-button" id="push-sign-in" type="button">Sign in for reminders</button>
@@ -147,6 +148,22 @@
               </div>
             </div>
             <p class="google-connection-status" id="push-connection-status" role="status" aria-live="polite">Checking notification sign-in…</p>
+          </section>
+          <section class="google-connection-card" aria-label="Task synchronization">
+            <div class="google-connection-header">
+              <div>
+                <p class="eyebrow">TASK SYNC</p>
+                <h2>Keep tasks together across devices</h2>
+                <p class="google-connection-copy">Sign in with an email code. Tasks stay on this device when signed out; different accounts stay separate.</p>
+              </div>
+              <div class="google-actions">
+                <button class="calendar-action-button" id="sync-sign-in" type="button">Sign in</button>
+                <button class="calendar-action-button secondary" id="sync-now" type="button" disabled>Sync now</button>
+                <button class="calendar-action-button secondary" id="sync-recover" type="button" hidden>Keep both versions</button>
+                <button class="calendar-action-button secondary" id="sync-sign-out" type="button" hidden>Sign out</button>
+              </div>
+            </div>
+            <p class="google-connection-status" id="sync-status" role="status" aria-live="polite">Checking task sync…</p>
           </section>
           <div class="calendar-connection">
             <div class="calendar-actions">

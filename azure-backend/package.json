@@ -1,0 +1,20 @@
+{
+  "name": "ados-azure-backend",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Azure Functions backend for ADOS",
+  "main": "src/functions.js",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@azure/cosmos": "^4.10.3",
+    "@azure/functions": "^4.17.1",
+    "@azure/identity": "^4.14.1",
+    "jose": "^6.2.19",
+    "web-push": "^3.6.7"
+  }
+}

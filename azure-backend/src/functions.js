@@ -1,0 +1,151 @@
+"use strict";
+
+const { app } = require("@azure/functions");
+const { CosmosClient } = require("@azure/cosmos");
+const { DefaultAzureCredential } = require("@azure/identity");
+const { SyncError } = require("./task-state");
+const { createTaskStore } = require("./task-store");
+const { createWebPushStore } = require("./web-push-store");
+const { verifyAccessToken } = require("./auth");
+const webPush = require("web-push");
+
+let store;
+let verifier;
+let pushStore;
+
+function getStore() {
+  if (!store) {
+    const endpoint = process.env.COSMOS_ENDPOINT;
+    if (!endpoint) throw new Error("COSMOS_ENDPOINT is not configured.");
+    const client = new CosmosClient({ endpoint, aadCredentials: new DefaultAzureCredential() });
+    store = createTaskStore(client.database("ados").container("task-state"));
+  }
+  return store;
+}
+
+function getPushStore() {
+  if (!pushStore) {
+    const endpoint = process.env.COSMOS_ENDPOINT;
+    if (!endpoint) throw new Error("COSMOS_ENDPOINT is not configured.");
+    const client = new CosmosClient({ endpoint, aadCredentials: new DefaultAzureCredential() });
+    pushStore = createWebPushStore(client.database("ados").container("task-state"));
+  }
+  return pushStore;
+}
+
+async function authenticate(request) {
+  const header = request.headers.get("authorization") || "";
+  const match = /^Bearer ([^\s]+)$/i.exec(header);
+  if (!match) throw new SyncError(401, "Sign in to synchronize tasks.");
+  const tenant = process.env.ENTRA_TENANT_ID;
+  const audience = process.env.ENTRA_API_AUDIENCE;
+  const authority = process.env.ENTRA_AUTHORITY_HOST;
+  if (!tenant || !audience || !authority) throw new Error("Azure identity is not configured.");
+  const jose = await import("jose");
+  if (!verifier) {
+    const url = new URL(`/${tenant}/discovery/v2.0/keys`, `https://${authority}`);
+    verifier = jose.createRemoteJWKSet(url);
+  }
+  return verifyAccessToken(match[1], { tenant, audience }, verifier);
+}
+
+async function handler(request, context) {
+  try {
+    const userId = await authenticate(request);
+    const taskStore = getStore();
+    if (request.method === "GET") return { jsonBody: { accountId: userId, ...await taskStore.read(userId) } };
+    const text = await request.text();
+    if (Buffer.byteLength(text, "utf8") > 128_000) throw new SyncError(413, "Task sync request is too large.");
+    let body;
+    try {
+      body = JSON.parse(text);
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+      throw new SyncError(400, "Task sync request must be valid JSON.");
+    }
+    if (!body || typeof body !== "object" || Array.isArray(body) ||
+        Object.keys(body).some((key) => !["deviceId", "operations"].includes(key))) {
+      throw new SyncError(400, "Invalid task sync request.");
+    }
+    return { jsonBody: await taskStore.apply(userId, body.deviceId, body.operations) };
+  } catch (error) {
+    if (error instanceof SyncError) return { status: error.status, jsonBody: { error: error.message } };
+    context.error("Task synchronization failed.", error);
+    return { status: 500, jsonBody: { error: "Task synchronization failed. Your tasks remain on this device." } };
+  }
+}
+
+app.http("tasks", {
+  route: "tasks",
+  methods: ["GET", "POST"],
+  authLevel: "anonymous",
+  handler
+});
+
+async function remindersHandler(request, context) {
+  try {
+    const userId = await authenticate(request);
+    if (request.method === "GET") {
+      if (!process.env.WEB_PUSH_PUBLIC_KEY) throw new Error("Web Push is not configured.");
+      return { jsonBody: { publicKey: process.env.WEB_PUSH_PUBLIC_KEY } };
+    }
+    const text = await request.text();
+    if (Buffer.byteLength(text, "utf8") > 128_000) throw new SyncError(413, "Reminder request is too large.");
+    let body;
+    try {
+      body = JSON.parse(text);
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+      throw new SyncError(400, "Reminder request must be valid JSON.");
+    }
+    await getPushStore().update(userId, body);
+    return { status: 204 };
+  } catch (error) {
+    if (error instanceof SyncError) return { status: error.status, jsonBody: { error: error.message } };
+    context.error("Reminder registration failed.", error);
+    return { status: 500, jsonBody: { error: "Reminder registration failed." } };
+  }
+}
+
+app.http("reminders", {
+  route: "reminders",
+  methods: ["GET", "POST"],
+  authLevel: "anonymous",
+  handler: remindersHandler
+});
+
+app.timer("sendReminders", {
+  schedule: "0 * * * * *",
+  handler: async (_timer, context) => {
+    const { WEB_PUSH_PUBLIC_KEY: publicKey, WEB_PUSH_PRIVATE_KEY: privateKey, WEB_PUSH_SUBJECT: subject } = process.env;
+    if (!publicKey || !privateKey || !subject) throw new Error("Web Push is not configured.");
+    webPush.setVapidDetails(subject, publicKey, privateKey);
+    const reminders = getPushStore();
+    for await (const userId of reminders.users()) {
+      try {
+        for (let count = 0; count < 50; count += 1) {
+          const item = await reminders.claim(userId, Date.now());
+          if (!item) break;
+          if (!await reminders.isCurrent(userId, item)) continue;
+          try {
+            await webPush.sendNotification(item.subscription, JSON.stringify({
+              title: "ADOS reminder",
+              body: item.reminder.title,
+              taskId: item.reminder.id
+            }), { TTL: 300, timeout: 15_000 });
+            await reminders.settle(userId, item, "sent");
+          } catch (error) {
+            const expired = error.statusCode === 404 || error.statusCode === 410;
+            await reminders.settle(userId, item, expired ? "expired" : "retry");
+            if (!expired) {
+              context.error("Web Push delivery failed.", { statusCode: error.statusCode });
+              break;
+            }
+          }
+        }
+      } catch (error) {
+        context.error("Could not process reminder schedule.", error);
+      }
+    }
+  }
+});

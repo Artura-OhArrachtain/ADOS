@@ -1,8 +1,11 @@
+// Legacy Firebase client retained for the existing hosted deployment; the Azure build uses azure-reminders.js.
 import { Capacitor } from "@capacitor/core";
 import { FirebaseAuthentication } from "@capacitor-firebase/authentication";
 import { PushNotifications } from "@capacitor/push-notifications";
+import { LocalNotifications } from "@capacitor/local-notifications";
 import { getToken, onMessage } from "firebase/messaging";
 import { apiBaseUrl, app as firebaseApp, getMessagingService, vapidKey } from "./firebase-config.js";
+import { scheduleLocalReminders } from "./local-reminders.mjs";
 
 const DEVICE_ID_KEY = "ados.push.device-id.v1";
 const DEVICE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -10,6 +13,7 @@ const signInButton = document.querySelector("#push-sign-in");
 const enableButton = document.querySelector("#push-enable");
 const signOutButton = document.querySelector("#push-sign-out");
 const statusElement = document.querySelector("#push-connection-status");
+const reminderCopy = document.querySelector("#reminder-copy");
 const nativeApp = Capacitor.isNativePlatform();
 let activeNativeToken = "";
 let nativeTokenWaiter = null;
@@ -133,23 +137,38 @@ function createReminderSnapshot() {
 
 async function syncScheduledReminders() {
   if (!pushRegistrationEnabled) return;
+  if (nativeApp) {
+    await scheduleLocalReminders(LocalNotifications, createReminderSnapshot());
+    return;
+  }
   await callAuthenticatedApi("sync-reminders", {
     deviceId: getDeviceId(),
     tasks: createReminderSnapshot()
   });
 }
 
+function enqueueReminderSync() {
+  const operation = reminderSyncQueue.then(syncScheduledReminders, syncScheduledReminders);
+  reminderSyncQueue = operation;
+  return operation;
+}
+
 function queueReminderSync() {
-  reminderSyncQueue = reminderSyncQueue
-    .catch(() => {})
-    .then(syncScheduledReminders)
-    .catch((error) => {
-      console.error("Could not synchronize scheduled reminders.", error);
-      setStatus(`Reminder schedule couldn’t be updated: ${error.message || "API request failed."}`);
-    });
+  void enqueueReminderSync().catch((error) => {
+    console.error("Could not synchronize scheduled reminders.", error);
+    setStatus(`Reminder schedule couldn’t be updated: ${error.message || "API request failed."}`);
+  });
 }
 
 function updateAuthUi(user) {
+  if (nativeApp) {
+    if (signInButton) signInButton.hidden = true;
+    if (enableButton) enableButton.disabled = false;
+    if (signOutButton) signOutButton.hidden = true;
+    if (reminderCopy) reminderCopy.textContent = "Reminders are scheduled on this Android device. Changes from another device appear after this app synchronizes.";
+    setStatus("Enable reminders to schedule them on this device.");
+    return;
+  }
   if (signInButton) signInButton.hidden = Boolean(user);
   if (enableButton) enableButton.disabled = !user;
   if (signOutButton) signOutButton.hidden = !user;
@@ -379,6 +398,19 @@ async function requestNotificationPermission() {
   if (enableButton) enableButton.disabled = true;
   setStatus("Requesting notification permission…");
   try {
+    if (nativeApp) {
+      const permission = await LocalNotifications.requestPermissions();
+      if (permission.display !== "granted") throw new Error("Allow notifications in Android settings to enable reminders.");
+      await PushNotifications.unregister();
+      pushRegistrationEnabled = true;
+      await enqueueReminderSync();
+      const exact = await LocalNotifications.checkExactNotificationSetting();
+      setStatus(exact.exact_alarm === "granted"
+        ? "Reminders are scheduled on this Android device."
+        : "Reminders are scheduled on this device, but Android may delay them. Enable exact alarms in Android settings.");
+      announce("Notifications enabled", "Reminders are scheduled on this device.");
+      return;
+    }
     if (!await getSignedInUser()) {
       throw new Error("Sign in with Google before enabling reminders.");
     }
@@ -436,6 +468,20 @@ async function logoutGoogle() {
 
 async function restoreAuthState() {
   try {
+    if (nativeApp) {
+      updateAuthUi(null);
+      const permission = await LocalNotifications.checkPermissions();
+      if (permission.display === "granted") {
+        await PushNotifications.unregister();
+        pushRegistrationEnabled = true;
+        await enqueueReminderSync();
+        const exact = await LocalNotifications.checkExactNotificationSetting();
+        setStatus(exact.exact_alarm === "granted"
+          ? "Reminders are scheduled on this Android device."
+          : "Reminders are scheduled on this device, but Android may delay them. Enable exact alarms in Android settings.");
+      }
+      return;
+    }
     const user = await getSignedInUser();
     updateAuthUi(user);
     if (!user) return;

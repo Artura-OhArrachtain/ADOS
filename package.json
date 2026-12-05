@@ -9,26 +9,24 @@
   "scripts": {
     "build": "npm run build:web",
     "build:web": "node scripts/build-web.mjs",
-    "firebase:deploy": "npm run build && npx -y firebase-tools@latest deploy --only hosting",
     "test:integrations": "node scripts/integration-smoke.mjs",
     "android:sync": "npm run build:web && cap sync android",
     "android:debug": "npm run android:sync && cd android && ./gradlew assembleDebug",
     "backend:start": "npm --prefix ados-backend start"
   },
   "dependencies": {
+    "@azure/msal-browser": "^5.31.0",
+    "@capacitor-community/generic-oauth2": "^7.1.0",
     "@capacitor/android": "^8.0.0",
     "@capacitor/core": "^8.0.0",
-    "@capawesome/capacitor-google-sign-in": "^0.1.4",
-    "@capacitor/push-notifications": "^8.0.0",
-    "@capacitor-firebase/authentication": "^8.7.0",
-    "firebase": "^12.19.0"
+    "@capacitor/local-notifications": "^8.0.0",
+    "@capawesome/capacitor-google-sign-in": "^0.1.4"
   },
   "devDependencies": {
     "@capacitor/cli": "^8.0.0",
     "esbuild": "^0.25.0"
   },
   "overrides": {
-    "tar": "^8.0.2",
-    "@grpc/grpc-js": "^1.14.7"
+    "tar": "^8.0.2"
   }
 }

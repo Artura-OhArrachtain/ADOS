@@ -1,16 +1,11 @@
-import { firebaseConfig } from "./firebase-options.js";
-import { getApps, initializeApp } from "firebase/app";
-import { getMessaging, onBackgroundMessage } from "firebase/messaging/sw";
-
-const CACHE_NAME = "daylight-shell-v23";
+const CACHE_NAME = "daylight-shell-v26";
 const APP_SHELL = [
   "./",
   "./index.html",
   "./styles.css",
   "./app.js",
   "./auth.js",
-  "./firebase-config.js",
-  "./firebase-options.js",
+  "./azure-sync.js",
   "./native-google-auth.js",
   "./google-calendar-config.js",
   "./GOOGLE_CALENDAR_SETUP.md",
@@ -29,39 +24,29 @@ const APP_SHELL = [
   "./nav-all-tasks.svg"
 ];
 
-try {
-  const app = getApps().length ? getApps()[0] : initializeApp(firebaseConfig);
-  const messaging = getMessaging(app);
-
-  onBackgroundMessage(messaging, (payload) => {
-    const title = payload.notification?.title || "ADOS reminder";
-    const body = payload.notification?.body || "You have a reminder.";
-    const requestedUrl = payload.data?.url;
-    const fallbackUrl = new URL("./", self.location.origin).href;
-    let url = fallbackUrl;
-
-    if (typeof requestedUrl === "string") {
-      try {
-        const parsedUrl = new URL(requestedUrl, self.location.origin);
-        if (parsedUrl.origin === self.location.origin) url = parsedUrl.href;
-      } catch (error) {
-        console.error("Ignoring an invalid URL in a push notification.", error);
-      }
+self.addEventListener("push", (event) => {
+  event.waitUntil((async () => {
+    let payload;
+    try {
+      payload = event.data?.json();
+    } catch (error) {
+      console.error("Invalid reminder payload.", error);
     }
-
-    return self.registration.showNotification(title, {
+    const body = typeof payload?.body === "string" && payload.body.length <= 120
+      ? payload.body : "You have a reminder.";
+    const tag = typeof payload?.taskId === "string" ? `ados-${payload.taskId}` : "ados-reminder";
+    await self.registration.showNotification("ADOS reminder", {
       body,
       icon: "./icon-192.png",
-      data: { url }
+      tag,
+      data: { url: new URL("./", self.location.origin).href }
     });
-  });
-} catch (error) {
-  console.error("Firebase Messaging isn’t available in this browser.", error);
-}
+  })());
+});
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const targetUrl = event.notification.data?.url || new URL("./", self.location.origin).href;
+  const targetUrl = new URL("./", self.location.origin).href;
   event.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clients) => {
     const existing = clients.find((client) => client.url === targetUrl);
     if (existing) return existing.focus();

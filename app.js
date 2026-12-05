@@ -1,6 +1,8 @@
 "use strict";
 
 const STORAGE_KEY = "daylight.tasks.v1";
+const ACTIVE_ACCOUNT_KEY = "ados.sync.active-account.v1";
+const ACCOUNT_STORAGE_PREFIX = "ados.sync.account.v1.";
 const THEME_STORAGE_KEY = "daylight.theme.v1";
 const GOOGLE_ACCOUNT_KEY = "daylight.google.email.v1";
 const GOOGLE_DELETE_QUEUE_KEY = "daylight.google.delete-queue.v1";
@@ -9,7 +11,12 @@ const THEMES = ["garden", "lavender", "sunrise", "sky"];
 let today = new Date();
 let todayKey = toDateKey(today);
 const remindedTasks = new Set();
+let activeAccountId = localStorage.getItem(ACTIVE_ACCOUNT_KEY) || "";
 let tasks = loadTasks();
+let savedTaskView = structuredClone(tasks);
+const pendingTaskSaves = [];
+let taskSavePromise = null;
+let warnedAboutTabSafety = false;
 let selectedDate = todayKey;
 let visibleMonth = new Date(today.getFullYear(), today.getMonth(), 1);
 let googleAccountEmail = loadGoogleAccountEmail();
@@ -48,7 +55,9 @@ function toDateKey(date) {
 
 function loadTasks() {
   try {
-    const stored = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
+    const stored = activeAccountId
+      ? readAccount(activeAccountId).tasks
+      : JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
     if (!Array.isArray(stored)) return [];
     return stored.filter((task) =>
       task &&
@@ -59,20 +68,202 @@ function loadTasks() {
     );
   } catch (error) {
     console.error("Could not load saved tasks.", error);
+    if (activeAccountId) throw error;
     return [];
   }
 }
 
-function saveTasks() {
+function readAccount(accountId) {
+  const raw = localStorage.getItem(`${ACCOUNT_STORAGE_PREFIX}${accountId}`);
+  if (!raw) throw new Error("The saved account task data is missing.");
+  const record = JSON.parse(raw);
+  if (record.accountId !== accountId || !Array.isArray(record.tasks) || !record.journal) {
+    throw new Error("The saved account task data is invalid.");
+  }
+  return record;
+}
+
+function mergeTaskChanges(before, after, latest) {
+  const previous = new Map(before.map((task) => [task.id, task]));
+  const desired = new Map(after.map((task) => [task.id, task]));
+  const merged = new Map(latest.map((task) => [task.id, structuredClone(task)]));
+  let conflicts = 0;
+  const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const preserveCopy = (task) => {
+    const copy = structuredClone(task);
+    copy.id = crypto.randomUUID();
+    delete copy.googleEventId;
+    delete copy.googleAccountEmail;
+    merged.set(copy.id, copy);
+    conflicts += 1;
+  };
+  for (const [id, old] of previous) {
+    if (desired.has(id)) continue;
+    const remote = merged.get(id);
+    if (remote && !equal(remote, old)) conflicts += 1;
+    else merged.delete(id);
+  }
+  for (const [id, local] of desired) {
+    const old = previous.get(id);
+    const remote = merged.get(id);
+    if (!old) {
+      if (!remote) merged.set(id, structuredClone(local));
+      else if (!equal(remote, local)) preserveCopy(local);
+      continue;
+    }
+    if (equal(old, local)) continue;
+    if (!remote) {
+      preserveCopy(local);
+      continue;
+    }
+    const keys = new Set([...Object.keys(old), ...Object.keys(local)]);
+    const changed = [...keys].filter((key) => key !== "id" &&
+      (Object.hasOwn(old, key) !== Object.hasOwn(local, key) || !equal(old[key], local[key])));
+    if (changed.some((key) =>
+      (Object.hasOwn(old, key) !== Object.hasOwn(remote, key) || !equal(old[key], remote[key])) &&
+      (Object.hasOwn(local, key) !== Object.hasOwn(remote, key) || !equal(local[key], remote[key])))) {
+      preserveCopy(local);
+      continue;
+    }
+    for (const key of changed) {
+      if (Object.hasOwn(local, key)) remote[key] = structuredClone(local[key]);
+      else delete remote[key];
+    }
+  }
+  return { tasks: [...merged.values()], conflicts };
+}
+
+function withTaskLock(callback) {
+  if (!navigator.locks) throw new Error("This browser cannot safely coordinate task changes between tabs.");
+  return navigator.locks.request("ados-task-data", callback);
+}
+
+function drainTaskSaves() {
+  if (taskSavePromise) return taskSavePromise;
+  taskSavePromise = (async () => {
+    await Promise.resolve();
+    try {
+      while (pendingTaskSaves.length) {
+        const save = pendingTaskSaves[0];
+        await withTaskLock(() => {
+          const record = save.accountId ? readAccount(save.accountId) : null;
+          const latest = record ? record.tasks : JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
+          if (!Array.isArray(latest)) throw new Error("The saved task data is invalid.");
+          const result = mergeTaskChanges(save.before, save.after, latest);
+          if (record) {
+            record.tasks = result.tasks;
+            localStorage.setItem(`${ACCOUNT_STORAGE_PREFIX}${save.accountId}`, JSON.stringify(record));
+          } else {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(result.tasks));
+          }
+          if (save.deletedTask && !result.tasks.some((task) => task.id === save.deletedTask.id)) {
+            queueGoogleDeletion(save.deletedTask);
+          }
+          pendingTaskSaves.shift();
+          if (!pendingTaskSaves.length && activeAccountId === save.accountId) {
+            tasks = structuredClone(result.tasks);
+            savedTaskView = structuredClone(tasks);
+            render();
+          }
+          if (result.conflicts) {
+            showToast("Task changes need review", "Changes from another tab were kept. Conflicting edits were saved as separate tasks.");
+          }
+          window.dispatchEvent(new Event("ados:tasks-changed"));
+        });
+      }
+    } finally {
+      taskSavePromise = null;
+    }
+  })();
+  taskSavePromise.catch((error) => {
+    console.error("Could not save tasks on this device.", error);
+    showToast("Your changes couldn’t be saved", `${error.message} Your changes remain open here; try another edit to retry.`);
+  });
+  return taskSavePromise;
+}
+
+function saveTasks({ deletedTask } = {}) {
   rollOverTasks();
+  if (!navigator.locks && !activeAccountId) {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(tasks));
+      if (deletedTask) queueGoogleDeletion(deletedTask);
+      savedTaskView = structuredClone(tasks);
+      window.dispatchEvent(new Event("ados:tasks-changed"));
+      if (!warnedAboutTabSafety) {
+        warnedAboutTabSafety = true;
+        showToast("Use one ADOS tab", "This browser cannot safely coordinate edits between tabs.");
+      }
+    } catch (error) {
+      console.error("Could not save tasks on this device.", error);
+      showToast("Your changes couldn’t be saved", "Check your browser’s storage settings and try again.");
+    }
+    return;
+  }
+  pendingTaskSaves.push({
+    accountId: activeAccountId,
+    before: savedTaskView,
+    after: structuredClone(tasks),
+    deletedTask: deletedTask && structuredClone(deletedTask)
+  });
+  savedTaskView = structuredClone(tasks);
+  void drainTaskSaves();
+}
+
+window.ADOSAccountStore = Object.freeze({
+  activeAccountId: () => localStorage.getItem(ACTIVE_ACCOUNT_KEY) || "",
+  localTasks: () => structuredClone(tasks),
+  withLock: withTaskLock,
+  flush: () => pendingTaskSaves.length ? drainTaskSaves() : Promise.resolve(),
+  read(accountId) {
+    const raw = localStorage.getItem(`${ACCOUNT_STORAGE_PREFIX}${accountId}`);
+    return raw ? readAccount(accountId) : null;
+  },
+  activate(record) {
+    if (pendingTaskSaves.length) throw new Error("Finish saving local changes before switching accounts.");
+    const key = `${ACCOUNT_STORAGE_PREFIX}${record.accountId}`;
+    if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify(record));
+    const saved = readAccount(record.accountId);
+    localStorage.setItem(ACTIVE_ACCOUNT_KEY, record.accountId);
+    activeAccountId = record.accountId;
+    tasks = saved.tasks;
+    savedTaskView = structuredClone(tasks);
+    if (rollOverTasks()) saveTasks();
+    render();
+    window.dispatchEvent(new Event("ados:tasks-changed"));
+  },
+  write(record, updateView = false) {
+    if (record.accountId !== activeAccountId) throw new Error("The active account changed during synchronization.");
+    localStorage.setItem(`${ACCOUNT_STORAGE_PREFIX}${record.accountId}`, JSON.stringify(record));
+    if (updateView && !pendingTaskSaves.length) {
+      tasks = structuredClone(record.tasks);
+      savedTaskView = structuredClone(tasks);
+      if (rollOverTasks()) saveTasks();
+      render();
+      window.dispatchEvent(new Event("ados:tasks-changed"));
+    }
+  }
+});
+
+window.addEventListener("storage", (event) => {
+  const key = activeAccountId ? `${ACCOUNT_STORAGE_PREFIX}${activeAccountId}` : STORAGE_KEY;
+  if (event.key !== key || pendingTaskSaves.length) return;
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(tasks));
+    tasks = loadTasks();
+    savedTaskView = structuredClone(tasks);
+    render();
     window.dispatchEvent(new Event("ados:tasks-changed"));
   } catch (error) {
-    console.error("Could not save tasks on this device.", error);
-    showToast("Your changes couldn’t be saved", "Check your browser’s storage settings and try again.");
+    console.error("Could not load task changes from another tab.", error);
+    showToast("Couldn’t load task changes", "Your current view was kept. Check your browser’s storage settings.");
   }
-}
+});
+
+window.addEventListener("beforeunload", (event) => {
+  if (!pendingTaskSaves.length) return;
+  event.preventDefault();
+  event.returnValue = "";
+});
 
 function rollOverTasks() {
   let changed = false;
@@ -940,6 +1131,7 @@ async function syncGoogleCalendar({ quiet = false } = {}) {
     setGoogleStatus(`Syncing ${googleAccountEmail}…`);
     googleSyncButton.disabled = true;
     try {
+      await window.ADOSAccountStore.flush();
       await processGoogleDeleteQueue();
       const events = await listGoogleEvents();
       const localTaskIds = new Set(tasks.map((task) => task.id));
@@ -1325,9 +1517,8 @@ document.addEventListener("click", (event) => {
   const deleteButton = target.closest('[data-action="delete"]');
   if (!(deleteButton instanceof HTMLButtonElement)) return;
   const task = tasks.find((item) => item.id === deleteButton.dataset.id);
-  if (task) queueGoogleDeletion(task);
   tasks = tasks.filter((task) => task.id !== deleteButton.dataset.id);
-  saveTasks();
+  saveTasks({ deletedTask: task });
   render();
   scheduleGoogleSync();
 });

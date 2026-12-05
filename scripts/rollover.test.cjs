@@ -3,12 +3,13 @@
 const assert = require("node:assert/strict");
 const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
+const { randomUUID } = require("node:crypto");
 const test = require("node:test");
 const vm = require("node:vm");
 
 const appSource = readFileSync(join(__dirname, "..", "app.js"), "utf8");
 
-function createApp(initialTasks, initialTime = "2026-12-04T10:00:00") {
+function createApp(initialTasks, initialTime = "2026-12-04T10:00:00", shared = null) {
   let now = new Date(initialTime).getTime();
   class Clock extends Date {
     constructor(...args) {
@@ -44,7 +45,7 @@ function createApp(initialTasks, initialTime = "2026-12-04T10:00:00") {
     addEventListener(type, handler) { (this.listeners[type] ||= []).push(handler); },
     createElement() { return new Element(); }
   };
-  const storage = new Map([["daylight.tasks.v1", JSON.stringify(initialTasks)]]);
+  const storage = shared?.storage || new Map([["daylight.tasks.v1", JSON.stringify(initialTasks)]]);
   const window = {
     listeners: {},
     addEventListener(type, handler) { (this.listeners[type] ||= []).push(handler); },
@@ -55,7 +56,8 @@ function createApp(initialTasks, initialTime = "2026-12-04T10:00:00") {
     setInterval(handler) { this.interval = handler; }
   };
   const context = vm.createContext({
-    window, document, navigator: {}, console, Date: Clock, Event,
+    window, document, navigator: shared ? { locks: shared.locks } : {}, console, Date: Clock, Event, structuredClone,
+    crypto: { randomUUID },
     HTMLElement: Element, HTMLInputElement: Input, HTMLButtonElement: Button,
     localStorage: {
       getItem: (key) => storage.get(key) || null,
@@ -74,6 +76,80 @@ function createApp(initialTasks, initialTime = "2026-12-04T10:00:00") {
 function task(id, date, completed = false, time = "") {
   return { id, title: id, date, completed, time, category: "Personal", createdAt: 1 };
 }
+
+function sharedStorage(initialTasks) {
+  let tail = Promise.resolve();
+  return {
+    storage: new Map([["daylight.tasks.v1", JSON.stringify(initialTasks)]]),
+    locks: {
+      request(_name, callback) {
+        const result = tail.then(callback);
+        tail = result.catch(() => {});
+        return result;
+      }
+    }
+  };
+}
+
+test("concurrent tabs merge independent edits without losing new tasks", async () => {
+  const shared = sharedStorage([task("a", "2026-12-04")]);
+  const first = createApp([], undefined, shared);
+  const second = createApp([], undefined, shared);
+  vm.runInContext('tasks[0].completed = true; saveTasks()', first.context);
+  vm.runInContext('tasks[0].time = "11:00"; tasks.push({id:"b", title:"b", date:"", time:"", category:"Personal", completed:false, createdAt:2}); saveTasks()', second.context);
+  await Promise.all([first.window.ADOSAccountStore.flush(), second.window.ADOSAccountStore.flush()]);
+  assert.deepEqual(first.tasks(), [task("a", "2026-12-04", true, "11:00"), { ...task("b", ""), createdAt: 2 }]);
+});
+
+test("concurrent conflicting edits preserve the other tab's task and a local copy", async () => {
+  const shared = sharedStorage([task("a", "2026-12-04")]);
+  const first = createApp([], undefined, shared);
+  const second = createApp([], undefined, shared);
+  vm.runInContext('tasks[0].title = "first"; saveTasks()', first.context);
+  vm.runInContext('tasks[0].title = "second"; saveTasks()', second.context);
+  await Promise.all([first.window.ADOSAccountStore.flush(), second.window.ADOSAccountStore.flush()]);
+  const saved = first.tasks();
+  assert.deepEqual(saved.map(({ title }) => title).sort(), ["first", "second"]);
+  assert.notEqual(saved[0].id, saved[1].id);
+});
+
+test("a conflicting deletion does not delete the preserved task's Google event", async () => {
+  const original = { ...task("a", "2026-12-04"), googleEventId: "event-id", googleAccountEmail: "user@example.test" };
+  const shared = sharedStorage([original]);
+  const editor = createApp([], undefined, shared);
+  const deleter = createApp([], undefined, shared);
+  vm.runInContext('tasks[0].title = "edited"; saveTasks()', editor.context);
+  vm.runInContext('const deleted = tasks[0]; tasks = []; saveTasks({ deletedTask: deleted })', deleter.context);
+  await Promise.all([editor.window.ADOSAccountStore.flush(), deleter.window.ADOSAccountStore.flush()]);
+  assert.equal(deleter.tasks()[0].title, "edited");
+  assert.equal(shared.storage.has("daylight.google.delete-queue.v1"), false);
+});
+
+test("a successfully saved task deletion queues its Google event", async () => {
+  const original = { ...task("a", "2026-12-04"), googleEventId: "event-id", googleAccountEmail: "user@example.test" };
+  const shared = sharedStorage([original]);
+  const app = createApp([], undefined, shared);
+  vm.runInContext('const deleted = tasks[0]; tasks = []; saveTasks({ deletedTask: deleted })', app.context);
+  await app.window.ADOSAccountStore.flush();
+  assert.deepEqual(app.tasks(), []);
+  assert.deepEqual(JSON.parse(shared.storage.get("daylight.google.delete-queue.v1")), [
+    { eventId: "event-id", accountEmail: "user@example.test" }
+  ]);
+});
+
+test("warns before closing a tab while task changes are waiting to be saved", async () => {
+  const shared = sharedStorage([task("a", "2026-12-04")]);
+  const app = createApp([], undefined, shared);
+  vm.runInContext('tasks[0].completed = true; saveTasks()', app.context);
+  let prevented = false;
+  const event = { preventDefault() { prevented = true; }, returnValue: undefined };
+  app.window.listeners.beforeunload[0](event);
+  assert.equal(prevented, true);
+  await app.window.ADOSAccountStore.flush();
+  prevented = false;
+  app.window.listeners.beforeunload[0](event);
+  assert.equal(prevented, false);
+});
 
 test("reopening rolls overdue tasks forward without changing completed, future or undated tasks", () => {
   const app = createApp([

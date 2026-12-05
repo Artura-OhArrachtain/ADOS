@@ -1,0 +1,36 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "tenantDomain": {
+      "type": "string"
+    },
+    "tenantDisplayName": {
+      "type": "string"
+    },
+    "tenantCountryCode": {
+      "type": "string"
+    },
+    "tenantDataLocation": {
+      "type": "string"
+    }
+  },
+  "resources": [
+    {
+      "type": "Microsoft.AzureActiveDirectory/ciamDirectories",
+      "apiVersion": "2023-05-17-preview",
+      "name": "[parameters('tenantDomain')]",
+      "location": "[parameters('tenantDataLocation')]",
+      "sku": {
+        "name": "Base",
+        "tier": "A0"
+      },
+      "properties": {
+        "createTenantProperties": {
+          "displayName": "[parameters('tenantDisplayName')]",
+          "countryCode": "[parameters('tenantCountryCode')]"
+        }
+      }
+    }
+  ]
+}

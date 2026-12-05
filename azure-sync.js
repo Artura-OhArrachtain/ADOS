@@ -1,0 +1,321 @@
+import { Capacitor } from "@capacitor/core";
+import { GenericOAuth2 } from "@capacitor-community/generic-oauth2";
+import { InteractionRequiredAuthError, PublicClientApplication } from "@azure/msal-browser";
+import { applyPending, captureChanges, mergeInitialTasks, recoverConflicts, TaskConflictError } from "./sync-journal.mjs";
+
+const CLIENT_ID = "807f88b2-6637-47b0-8c7b-0b5bfc19f617";
+const TENANT_ID = "8c8b6806-8fd0-4d14-9d1b-d75bd19db727";
+const AUTHORITY_HOST = "adoscustomers.ciamlogin.com";
+const AUTHORITY = `https://${AUTHORITY_HOST}/${TENANT_ID}`;
+const SCOPE = `api://${CLIENT_ID}/access_as_user`;
+const API_URL = "https://adosapikwm7bygfcajwe.azurewebsites.net/api/tasks";
+const nativeApp = Capacitor.isNativePlatform();
+const signInButton = document.querySelector("#sync-sign-in");
+const signOutButton = document.querySelector("#sync-sign-out");
+const syncButton = document.querySelector("#sync-now");
+const recoverButton = document.querySelector("#sync-recover");
+const statusElement = document.querySelector("#sync-status");
+const store = window.ADOSAccountStore;
+let msal;
+let webAccount;
+let nativeToken = "";
+let nativeTokenExpires = 0;
+let accountId = "";
+let generation = 0;
+let syncTimer;
+let conflict = false;
+
+class ReauthenticationRequired extends Error {}
+
+function setStatus(message) {
+  statusElement.textContent = message;
+}
+
+function showSignedIn(signedIn) {
+  signInButton.hidden = signedIn;
+  signOutButton.hidden = !signedIn;
+  syncButton.disabled = !signedIn;
+}
+
+async function accessToken() {
+  if (nativeApp) {
+    if (!nativeToken || Date.now() >= nativeTokenExpires) throw new ReauthenticationRequired("Your session expired. Sign in again to sync.");
+    return nativeToken;
+  }
+  try {
+    const result = await msal.acquireTokenSilent({ account: webAccount, scopes: [SCOPE] });
+    return result.accessToken;
+  } catch (error) {
+    if (error instanceof InteractionRequiredAuthError) throw new ReauthenticationRequired("Your session needs attention. Sign in again to sync.");
+    throw error;
+  }
+}
+
+async function apiRequest(token, body) {
+  const response = await fetch(API_URL, {
+    method: body ? "POST" : "GET",
+    headers: body
+      ? { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }
+      : { Authorization: `Bearer ${token}` },
+    body: body ? JSON.stringify(body) : undefined,
+    cache: "no-store"
+  });
+  const payload = await response.json();
+  if (!response.ok) throw new Error(payload.error || `Task sync failed (HTTP ${response.status}).`);
+  if (!Array.isArray(payload.tasks)) throw new Error("Task sync returned an invalid response.");
+  return payload;
+}
+
+function nextBatch(deviceId, operations) {
+  const batch = [];
+  for (const operation of operations.slice(0, 100)) {
+    const candidate = [...batch, operation];
+    if (new TextEncoder().encode(JSON.stringify({ deviceId, operations: candidate })).length > 120_000) {
+      if (!batch.length) throw new Error("A task is too large to synchronize.");
+      break;
+    }
+    batch.push(operation);
+  }
+  return batch;
+}
+
+async function synchronize(recover = false) {
+  if (!accountId || conflict && !recover) return;
+  if (!navigator.locks) throw new Error("This browser cannot safely synchronize tasks across tabs.");
+  const expectedAccount = accountId;
+  const expectedGeneration = generation;
+  await navigator.locks.request(`ados-task-sync-${expectedAccount}`, async () => {
+    if (accountId !== expectedAccount || generation !== expectedGeneration) return;
+    await store.flush();
+    const request = await store.withLock(() => {
+      const record = store.read(expectedAccount);
+      record.journal = captureChanges(record.journal, record.tasks);
+      store.write(record);
+      return { deviceId: record.journal.deviceId, batch: nextBatch(record.journal.deviceId, record.journal.operations) };
+    });
+    const token = await accessToken();
+    const response = await apiRequest(token, request.batch.length
+      ? { deviceId: request.deviceId, operations: request.batch }
+      : undefined);
+    if (accountId !== expectedAccount || generation !== expectedGeneration) return;
+    if (!request.batch.length && response.accountId !== expectedAccount) throw new Error("The signed-in account changed during synchronization.");
+    await store.flush();
+    await store.withLock(() => {
+      if (accountId !== expectedAccount || generation !== expectedGeneration) return;
+      const record = store.read(expectedAccount);
+      if (record.journal.deviceId !== request.deviceId) throw new Error("The task sync journal changed during synchronization.");
+      record.journal = captureChanges(record.journal, record.tasks);
+      let conflicts = [];
+      if (request.batch.length) {
+        if (!Number.isSafeInteger(response.sequence) || response.sequence < request.batch[request.batch.length - 1].sequence ||
+            response.sequence > record.journal.sequence || !Array.isArray(response.conflicts) ||
+            response.conflicts.some((id) => typeof id !== "string")) {
+          throw new Error("Task sync returned an invalid acknowledgement.");
+        }
+        conflicts = response.conflicts;
+        if (conflicts.length && !recover) {
+          store.write(record);
+          conflict = true;
+          recoverButton.hidden = false;
+          throw new Error("A task conflicts with another device. Select Keep both versions to preserve your local copy and resume syncing.");
+        }
+        record.journal.operations = record.journal.operations.filter((operation) => operation.sequence > response.sequence);
+      }
+      let updatedTasks;
+      try {
+        updatedTasks = recover
+          ? recoverConflicts(response.tasks, record.tasks, record.journal.operations, conflicts, () => crypto.randomUUID())
+          : applyPending(response.tasks, record.journal.operations);
+      } catch (error) {
+        if (!(error instanceof TaskConflictError)) throw error;
+        conflict = true;
+        recoverButton.hidden = false;
+        throw new Error("A task conflicts with another device. Select Keep both versions to preserve your local copy and resume syncing.");
+      }
+      const changed = JSON.stringify(updatedTasks) !== JSON.stringify(record.tasks);
+      record.tasks = updatedTasks;
+      if (recover) {
+        record.journal = captureChanges({
+          deviceId: crypto.randomUUID(),
+          sequence: 0,
+          operations: [],
+          snapshot: structuredClone(response.tasks)
+        }, record.tasks);
+        conflict = false;
+        recoverButton.hidden = true;
+      } else {
+        record.journal.snapshot = structuredClone(record.tasks);
+      }
+      store.write(record, changed);
+      setStatus(record.journal.operations.length ? "Syncing remaining task changes…" : "Tasks are synchronized.");
+      if (record.journal.operations.length) scheduleSync(0);
+    });
+  });
+}
+
+function scheduleSync(delay = 800) {
+  if (!accountId || conflict) return;
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(() => {
+    void synchronize().catch((error) => {
+      console.error("Task synchronization failed.", error);
+      if (error instanceof ReauthenticationRequired) {
+        accountId = "";
+        generation += 1;
+        showSignedIn(false);
+      }
+      setStatus(`${error.message || "Task synchronization failed."} Your tasks remain on this device.`);
+    });
+  }, delay);
+}
+
+async function connect() {
+  const expectedGeneration = ++generation;
+  setStatus("Connecting to Azure…");
+  const token = await accessToken();
+  const remote = await apiRequest(token);
+  if (generation !== expectedGeneration) return;
+  if (typeof remote.accountId !== "string" ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(remote.accountId)) {
+    throw new Error("Azure returned an invalid account identifier.");
+  }
+  window.ADOSBrowserReminders?.beforeAccountSwitch(remote.accountId);
+  await store.flush();
+  await store.withLock(() => {
+    if (generation !== expectedGeneration) return;
+    let record = store.read(remote.accountId);
+    if (!record) {
+      const local = store.activeAccountId() ? [] : store.localTasks();
+      record = {
+        accountId: remote.accountId,
+        tasks: mergeInitialTasks(remote.tasks, local),
+        journal: {
+          deviceId: crypto.randomUUID(),
+          sequence: 0,
+          operations: [],
+          snapshot: structuredClone(remote.tasks)
+        }
+      };
+    }
+    store.activate(record);
+  });
+  if (generation !== expectedGeneration) return;
+  accountId = remote.accountId;
+  conflict = false;
+  recoverButton.hidden = true;
+  showSignedIn(true);
+  window.dispatchEvent(new Event("ados:sync-auth-changed"));
+  scheduleSync(0);
+}
+
+async function signIn() {
+  signInButton.disabled = true;
+  setStatus("Signing in…");
+  try {
+    if (nativeApp) {
+      const result = await GenericOAuth2.authenticate({
+        appId: CLIENT_ID,
+        authorizationBaseUrl: `${AUTHORITY}/oauth2/v2.0/authorize`,
+        accessTokenEndpoint: `${AUTHORITY}/oauth2/v2.0/token`,
+        responseType: "code",
+        redirectUrl: "com.ados.organizer://oauth/callback",
+        scope: `openid profile ${SCOPE}`,
+        pkceEnabled: true
+      });
+      if (typeof result.access_token !== "string" || !Number.isFinite(result.access_token_response?.expires_at)) {
+        throw new Error("Azure did not return a usable access token.");
+      }
+      nativeToken = result.access_token;
+      nativeTokenExpires = result.access_token_response.expires_at - 60_000;
+      await connect();
+    } else {
+      await msal.loginRedirect({ scopes: [SCOPE], prompt: "select_account" });
+    }
+  } catch (error) {
+    console.error("Azure sign-in failed.", error);
+    setStatus(error.message || "Azure sign-in failed.");
+  } finally {
+    signInButton.disabled = false;
+  }
+}
+
+async function signOut() {
+  try {
+    await window.ADOSBrowserReminders?.beforeSignOut();
+  } catch (error) {
+    console.error("Could not remove browser reminders before sign-out.", error);
+    setStatus(`Could not sign out safely: ${error.message}`);
+    return;
+  }
+  generation += 1;
+  accountId = "";
+  nativeToken = "";
+  nativeTokenExpires = 0;
+  conflict = false;
+  recoverButton.hidden = true;
+  clearTimeout(syncTimer);
+  showSignedIn(false);
+  window.dispatchEvent(new Event("ados:sync-auth-changed"));
+  try {
+    if (!nativeApp && webAccount) await msal.clearCache({ account: webAccount });
+    webAccount = null;
+    setStatus("Signed out on this device. Your tasks remain here.");
+  } catch (error) {
+    console.error("Could not clear the Azure sign-in.", error);
+    setStatus(`Could not clear the sign-in: ${error.message}`);
+  }
+}
+
+async function initialize() {
+  try {
+    if (nativeApp) {
+      showSignedIn(false);
+      setStatus("Sign in to sync tasks. Your tasks remain on this device.");
+      return;
+    }
+    msal = new PublicClientApplication({
+      auth: {
+        clientId: CLIENT_ID,
+        authority: AUTHORITY,
+        knownAuthorities: [AUTHORITY_HOST],
+        redirectUri: `${window.location.origin}/`,
+        navigateToLoginRequestUrl: false
+      },
+      cache: { cacheLocation: "localStorage" }
+    });
+    await msal.initialize();
+    const result = await msal.handleRedirectPromise();
+    webAccount = result?.account || msal.getAllAccounts()[0] || null;
+    if (webAccount) await connect();
+    else {
+      showSignedIn(false);
+      setStatus("Sign in to sync tasks. Your tasks remain on this device.");
+    }
+  } catch (error) {
+    console.error("Could not restore Azure task sync.", error);
+    showSignedIn(false);
+    setStatus(error.message || "Could not restore Azure task sync.");
+  }
+}
+
+signInButton.addEventListener("click", () => void signIn());
+signOutButton.addEventListener("click", () => void signOut());
+syncButton.addEventListener("click", () => scheduleSync(0));
+recoverButton.addEventListener("click", () => {
+  recoverButton.disabled = true;
+  void synchronize(true).catch((error) => {
+    console.error("Could not recover task conflicts.", error);
+    setStatus(`${error.message || "Could not recover task conflicts."} Your tasks remain on this device.`);
+  }).finally(() => { recoverButton.disabled = false; });
+});
+window.addEventListener("ados:tasks-changed", () => scheduleSync());
+window.addEventListener("online", () => scheduleSync(0));
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) scheduleSync(0);
+});
+window.setInterval(() => scheduleSync(0), 60_000);
+window.ADOSAzureSync = Object.freeze({
+  accountId: () => accountId,
+  accessToken
+});
+void initialize();

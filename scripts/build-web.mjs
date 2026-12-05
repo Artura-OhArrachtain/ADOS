@@ -1,4 +1,4 @@
-import { copyFile, mkdir } from "node:fs/promises";
+import { copyFile, mkdir, rm } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
@@ -9,8 +9,6 @@ const webAssets = [
   "index.html",
   "styles.css",
   "app.js",
-  "firebase-config.js",
-  "firebase-options.js",
   "native-google-auth.js",
   "google-calendar-config.js",
   "GOOGLE_CALENDAR_SETUP.md",
@@ -30,6 +28,9 @@ const webAssets = [
 ];
 
 await mkdir(outputDirectory, { recursive: true });
+await Promise.all(["firebase-config.js", "firebase-options.js"].map((file) =>
+  rm(resolve(outputDirectory, file), { force: true })
+));
 await Promise.all(webAssets.map((file) =>
   copyFile(resolve(projectRoot, file), resolve(outputDirectory, file))
 ));
@@ -45,8 +46,18 @@ await build({
 });
 
 await build({
-  entryPoints: [resolve(projectRoot, "auth.js")],
+  entryPoints: [resolve(projectRoot, "azure-reminders.js")],
   outfile: resolve(outputDirectory, "auth.js"),
+  bundle: true,
+  platform: "browser",
+  format: "iife",
+  target: "es2020",
+  minify: true
+});
+
+await build({
+  entryPoints: [resolve(projectRoot, "azure-sync.js")],
+  outfile: resolve(outputDirectory, "azure-sync.js"),
   bundle: true,
   platform: "browser",
   format: "iife",

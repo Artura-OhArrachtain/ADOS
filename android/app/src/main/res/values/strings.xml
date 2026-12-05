@@ -4,5 +4,4 @@
     <string name="title_activity_main">ADOS</string>
     <string name="package_name">com.ados.organizer</string>
     <string name="custom_url_scheme">com.ados.organizer</string>
-    <string name="default_web_client_id" translatable="false">514393405021-5hrdl3t04fdi3uuent0dldoid9606to6.apps.googleusercontent.com</string>
 </resources>
