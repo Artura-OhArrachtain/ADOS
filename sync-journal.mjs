@@ -12,10 +12,23 @@ export class TaskConflictError extends Error {
 function taskMap(tasks) {
   const result = new Map();
   for (const task of tasks) {
-    if (!task || typeof task.id !== "string" || result.has(task.id) ||
-        REQUIRED.some((field) => !Object.hasOwn(task, field)) ||
-        Object.keys(task).some((field) => field !== "id" && !FIELDS.includes(field))) {
+    if (!task || typeof task.id !== "string") {
       throw new Error("A task has unsupported or duplicate data. Export your tasks before synchronizing.");
+    }
+    if (result.has(task.id)) {
+      throw new Error("A task has unsupported or duplicate data. Export your tasks before synchronizing.");
+    }
+    // Check for missing required fields
+    for (const field of REQUIRED) {
+      if (!Object.hasOwn(task, field)) {
+        throw new Error("A task has unsupported or duplicate data. Export your tasks before synchronizing.");
+      }
+    }
+    // Check for extra fields not in FIELDS (except "id")
+    for (const field of Object.keys(task)) {
+      if (field !== "id" && !FIELDS.includes(field)) {
+        throw new Error("A task has unsupported or duplicate data. Export your tasks before synchronizing.");
+      }
     }
     result.set(task.id, task);
   }
