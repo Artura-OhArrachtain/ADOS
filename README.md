@@ -4,7 +4,7 @@ ADOS is a free, ADHD-friendly task organizer and planner. It is a local-first we
 
 ## Azure migration status
 
-The Azure frontend is available at [ADOS on Azure](https://kind-pond-0d7c21c1e.6.azurestaticapps.net/). Sign in under **Planner → Task sync** with the same account on each device. The Azure task API and client have been tested for two-way browser/Android sync and simultaneous task creation in two browser tabs. Concurrent conflicting edits can be recovered with **Keep both versions**. Older clients and previously queued operations do not have the new conflict-detection information.
+The Azure frontend is available at [ADOS on Azure](https://kind-pond-0d7c21c1e.6.azurestaticapps.net/). Select the ADOS emblem to open **Settings → Task sync** and sign in with the same account on each device. The Azure task API and client have been tested for two-way browser/Android sync and simultaneous task creation in two browser tabs. Concurrent conflicting edits can be recovered with **Keep both versions**. Older clients and previously queued operations do not have the new conflict-detection information.
 
 `infra/backend.bicep` provisions the Function App, Cosmos DB, managed identity, and monitoring; `infra/reminders.bicep` provisions the reminder Key Vault access. Browser background delivery remains unverified. The current app no longer depends on the Firebase SDK; the legacy Firebase site, backend, and data remain in place. Local browser storage is specific to its origin, so tasks stored only at a previous hosting address do not transfer automatically. Keep the old copy until its data can be transferred; the legacy calendar export does not include completed or undated tasks.
 
@@ -66,7 +66,7 @@ Google Cloud must also have an **Android** OAuth client in the same project, reg
 
 The current Android build does not require `google-services.json` or Firebase Authentication. Google Calendar still requires the separate Google Cloud OAuth clients described above.
 
-In the app, go to **Planner → Connect Google** to sign in. See [Google Calendar sign-in setup](./GOOGLE_CALENDAR_SETUP.md) for details.
+In the app, select the ADOS emblem and go to **Settings → Connect Google** to sign in. See [Google Calendar sign-in setup](./GOOGLE_CALENDAR_SETUP.md) for details.
 
 ### Push notifications
 

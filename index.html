@@ -22,10 +22,10 @@
   <body>
     <div class="app-shell">
       <aside class="sidebar" aria-label="Main navigation">
-        <a class="brand" href="#" aria-label="ADOS home">
+        <button class="brand" type="button" data-view="settings" aria-label="ADOS settings">
           <img class="brand-mark" src="icon-192.svg" alt="">
           <span>ADOS</span>
-        </a>
+        </button>
         <p class="side-label">YOUR SPACE</p>
         <nav class="nav-list">
           <button class="nav-link active" data-view="today" aria-current="page">
@@ -49,14 +49,6 @@
         <header class="topbar">
           <span class="topbar-date" id="topbar-date"></span>
           <div class="topbar-actions">
-            <label class="sr-only" for="theme-select">Light color theme</label>
-            <select class="theme-select" id="theme-select">
-              <option value="garden">Garden</option>
-              <option value="lavender">Lavender</option>
-              <option value="sunrise">Sunrise</option>
-              <option value="sky">Sky</option>
-            </select>
-            <button class="install-button" id="install-button" type="button">Install app</button>
             <span class="topbar-status"><span class="status-dot"></span> A little progress is progress</span>
           </div>
         </header>
@@ -112,11 +104,11 @@
           <div class="task-list" id="today-task-list" aria-live="polite"></div>
         </section>
 
-        <section class="page-section hidden" id="planner-view">
+        <section class="page-section hidden" id="settings-view">
           <div class="page-title">
-            <p class="eyebrow">MAKE ROOM FOR WHAT MATTERS</p>
-            <h1>Your planner</h1>
-            <p class="subheading">A gentle look at what’s ahead. Pick a day to see its plans.</p>
+            <p class="eyebrow">YOUR SPACE</p>
+            <h1>Settings</h1>
+            <p class="subheading">Manage your accounts, reminders, and preferences.</p>
           </div>
           <section class="google-connection-card" aria-label="Google Calendar connection">
             <div class="google-connection-header">
@@ -165,13 +157,41 @@
             </div>
             <p class="google-connection-status" id="sync-status" role="status" aria-live="polite">Checking task sync…</p>
           </section>
-          <div class="calendar-connection">
+          <section class="google-connection-card" aria-label="Appearance and installation">
+            <div class="google-connection-header">
+              <div>
+                <p class="eyebrow">YOUR APP</p>
+                <h2>Appearance and installation</h2>
+                <label class="google-connection-copy" for="theme-select">Light color theme</label>
+              </div>
+              <div class="google-actions">
+                <select class="theme-select" id="theme-select">
+                  <option value="garden">Garden</option>
+                  <option value="lavender">Lavender</option>
+                  <option value="sunrise">Sunrise</option>
+                  <option value="sky">Sky</option>
+                </select>
+                <button class="install-button" id="install-button" type="button">Install app</button>
+              </div>
+            </div>
+          </section>
+          <section class="google-connection-card" aria-label="Calendar import and export">
+            <p class="eyebrow">CALENDAR FILES</p>
+            <h2 class="settings-card-title">Import and export</h2>
             <div class="calendar-actions">
               <button class="calendar-action-button" id="calendar-import-button" type="button">Import .ics</button>
               <input class="sr-only" id="calendar-import-file" type="file" accept=".ics,text/calendar" multiple tabindex="-1" aria-label="Choose calendar files">
               <button class="calendar-action-button secondary" id="calendar-export" type="button">Export unfinished tasks</button>
             </div>
             <p class="calendar-help">Works with Google Calendar and Samsung Calendar. Import or export .ics files manually; changes don’t sync automatically. Imports one-time event titles and dates; exports unfinished dated tasks.</p>
+          </section>
+        </section>
+
+        <section class="page-section hidden" id="planner-view">
+          <div class="page-title">
+            <p class="eyebrow">MAKE ROOM FOR WHAT MATTERS</p>
+            <h1>Your planner</h1>
+            <p class="subheading">A gentle look at what’s ahead. Pick a day to see its plans.</p>
           </div>
           <div class="planner-layout">
             <section class="calendar-card" aria-label="Monthly calendar">

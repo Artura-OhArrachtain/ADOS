@@ -102,7 +102,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
   width: 248px; flex: 0 0 248px; padding: 34px 22px 24px; background: var(--sidebar-bg);
   display: flex; flex-direction: column; min-height: 100vh; position: relative;
 }
-.brand { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; color: var(--ink); font: 800 24px "Avenir Next", Avenir, "Segoe UI", sans-serif; letter-spacing: -1.2px; margin: 1px 0 56px 10px; }
+.brand { display: inline-flex; align-items: center; gap: 10px; border: 0; padding: 0; background: transparent; color: var(--ink); font: 800 24px "Avenir Next", Avenir, "Segoe UI", sans-serif; letter-spacing: -1.2px; margin: 1px 0 56px 10px; cursor: pointer; }
+.brand:hover, .brand.active { color: var(--accent-strong); }
 .brand-mark { display: block; width: 40px; height: 40px; flex: 0 0 40px; border-radius: 50%; object-fit: contain; }
 .side-label, .eyebrow { color: var(--muted); font-size: 10px; font-weight: 700; letter-spacing: 1.6px; }
 .side-label { margin: 0 0 13px 12px; }
@@ -187,13 +188,13 @@ h1 { margin-bottom: 7px; font-size: clamp(29px, 4vw, 37px); font-weight: 700; }
 .google-connection-card { margin: -12px 0 17px; padding: 18px; border: 1px solid var(--border); border-radius: 14px; background: var(--subtle-bg); }
 .google-connection-header { display: flex; align-items: center; justify-content: space-between; gap: 18px; }
 .google-connection-header h2 { margin: 0 0 7px; font-size: 15px; }
+.settings-card-title { margin: 0 0 12px; font-size: 15px; }
 .google-connection-copy { max-width: 520px; margin: 0; color: var(--muted); font-size: 11px; line-height: 1.55; }
 .google-actions { display: flex; flex: 0 0 auto; flex-wrap: wrap; gap: 7px; }
 .calendar-action-button:disabled { cursor: wait; opacity: .65; }
 .google-connection-status { margin: 12px 0 0; color: var(--accent-strong); font-size: 11px; font-weight: 600; }
 .google-privacy-note { margin: 8px 0 0; color: var(--muted); font-size: 10px; line-height: 1.5; }
 .google-privacy-note a { color: var(--accent-strong); }
-.calendar-connection { margin: -12px 0 22px; }
 .calendar-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .calendar-action-button { min-height: 36px; display: inline-flex; align-items: center; justify-content: center; padding: 0 13px; border: 1px solid var(--accent); border-radius: 9px; background: var(--accent); color: #fff; font-size: 11px; font-weight: 600; cursor: pointer; }
 .calendar-action-button:hover { background: var(--accent-strong); border-color: var(--accent-strong); }

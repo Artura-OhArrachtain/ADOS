@@ -1463,7 +1463,7 @@ document.addEventListener("click", (event) => {
   const viewButton = target.closest("[data-view]");
   if (viewButton instanceof HTMLButtonElement) {
     const view = viewButton.dataset.view;
-    document.querySelectorAll(".nav-link").forEach((button) => {
+    document.querySelectorAll(".nav-link, .brand").forEach((button) => {
       button.classList.toggle("active", button === viewButton);
       if (button === viewButton) button.setAttribute("aria-current", "page");
       else button.removeAttribute("aria-current");

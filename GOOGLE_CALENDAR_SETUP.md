@@ -13,7 +13,7 @@ ADOS uses Google's OAuth token flow. The PWA uses Google Identity Services in th
    - Package name: `com.ados.organizer`.
    - SHA-1 certificate fingerprint: use the signing certificate for the APK. For a local debug build, get it with `keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android -keypass android` after the first Android build creates that file. For a release APK, register the release signing certificate too. Never commit a keystore or its passwords.
    - Do not put the Android client ID in JavaScript. The Android client is registered in Google Cloud to verify the app identity; the native plugin uses the Web client ID.
-7. For the PWA, serve ADOS from HTTPS (or localhost). For Android, build and install the debug APK as described in the README. Then choose **Planner → Connect Google**.
+7. For the PWA, serve ADOS from HTTPS (or localhost). For Android, build and install the debug APK as described in the README. Then select the ADOS emblem and choose **Settings → Connect Google**.
 
 Google may show an unverified-app warning while the consent screen is in testing. Public distribution may require Google's OAuth verification for the requested Calendar scope.
 

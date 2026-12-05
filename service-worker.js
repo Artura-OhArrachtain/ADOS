@@ -1,4 +1,4 @@
-const CACHE_NAME = "daylight-shell-v26";
+const CACHE_NAME = "daylight-shell-v28";
 const APP_SHELL = [
   "./",
   "./index.html",
