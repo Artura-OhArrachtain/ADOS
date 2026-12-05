@@ -7,7 +7,7 @@ const THEME_STORAGE_KEY = "daylight.theme.v1";
 const GOOGLE_ACCOUNT_KEY = "daylight.google.email.v1";
 const GOOGLE_DELETE_QUEUE_KEY = "daylight.google.delete-queue.v1";
 const GOOGLE_CALENDAR_SCOPE = "https://www.googleapis.com/auth/calendar.events.owned";
-const THEMES = ["garden", "lavender", "sunrise", "sky"];
+const THEMES = ["garden", "lavender", "sunrise", "sky", "dark"];
 let today = new Date();
 let todayKey = toDateKey(today);
 const remindedTasks = new Set();
@@ -358,7 +358,8 @@ function applyTheme(theme) {
     garden: "#f8f4e9",
     lavender: "#f6f1fc",
     sunrise: "#fbf2e4",
-    sky: "#edf7fb"
+    sky: "#edf7fb",
+    dark: "#18131e"
   };
   document.querySelector('meta[name="theme-color"]').content = themeColors[selectedTheme];
   try {

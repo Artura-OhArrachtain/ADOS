@@ -118,6 +118,11 @@
             <p class="subheading">Notes and documents are processed on this device and sync to your Azure account. AI models download separately and can be slow on phones. This feature is still in development.</p>
           </div>
           <p id="assistant-status" class="google-connection-status" role="status" aria-live="polite">Sign in to task sync to use your helper.</p>
+          <nav class="calendar-actions pal-section-nav" aria-label="Pal sections">
+            <button class="calendar-action-button secondary" id="pal-show-helper" type="button" aria-pressed="true" aria-controls="pal-helper-panel">Pal</button>
+            <button class="calendar-action-button secondary" id="pal-show-materials" type="button" aria-pressed="false" aria-controls="pal-materials-panel">Materials</button>
+          </nav>
+          <div id="pal-helper-panel">
           <section class="google-connection-card assistant-card" aria-label="Private notes">
             <h2 class="settings-card-title">Notes and voice</h2>
             <label for="assistant-note">Write or record a note</label>
@@ -127,17 +132,10 @@
               <button class="calendar-action-button secondary" id="assistant-save-note" type="button">Save note</button>
             </div>
             <p class="calendar-help">Recordings are transcribed on this device; only the text you save is synced.</p>
-          </section>
-          <section class="google-connection-card assistant-card" aria-label="Uploaded materials">
-            <h2 class="settings-card-title">Materials</h2>
-            <label for="assistant-file">Upload text, PDF, Word, or an image</label>
-            <input id="assistant-file" type="file" accept=".txt,.md,.pdf,.docx,image/png,image/jpeg,image/webp">
-            <p class="calendar-help">Text extraction and English image OCR run on this device. PDFs are limited to 20 pages and 10 MB; images in Word files are not scanned. Only extracted text is saved; originals are not retained.</p>
-          </section>
-          <section class="google-connection-card assistant-card" aria-label="Answer notebook">
-            <label for="assistant-notebook-select">Save answers to notebook</label>
-            <select id="assistant-notebook-select"></select>
-            <p class="calendar-help">Create and manage notebooks in the Pal's Notes tab.</p>
+            <label for="assistant-note-notebook-select">Notebook</label>
+            <select id="assistant-note-notebook-select"></select>
+            <button class="calendar-action-button secondary" id="assistant-save-note-notebook" type="button">Save to notebook</button>
+            <p class="calendar-help">Save note keeps a separate source note; Save to notebook keeps a copy in Pal's Notes.</p>
           </section>
           <section class="google-connection-card assistant-card" aria-label="Ask about notes and materials">
             <h2 class="settings-card-title">Ask Pal</h2>
@@ -146,6 +144,10 @@
             <button class="calendar-action-button" id="assistant-ask" type="button">Ask privately</button>
             <p class="calendar-help">Answers are short extracts from saved material, not full conversations, and may be inaccurate. Check the source excerpt.</p>
             <div id="assistant-answer" aria-live="polite"></div>
+            <label for="assistant-notebook-select">Notebook</label>
+            <select id="assistant-notebook-select"></select>
+            <button class="calendar-action-button secondary" id="assistant-save-answer-notebook" type="button">Save to notebook</button>
+            <p class="calendar-help">Create and manage notebooks in the Pal's Notes tab.</p>
           </section>
           <section class="google-connection-card assistant-card" aria-label="Public web search">
             <h2 class="settings-card-title">Search the public web</h2>
@@ -154,11 +156,24 @@
             <p class="calendar-help">Only the question entered here is sent to Groq and its search provider Exa. Do not enter private notes or material. Results can be inaccurate; check the links.</p>
             <button class="calendar-action-button" id="assistant-public-search" type="button">Search publicly</button>
             <div id="assistant-public-answer" aria-live="polite"></div>
+            <label for="assistant-public-notebook-select">Notebook</label>
+            <select id="assistant-public-notebook-select"></select>
+            <button class="calendar-action-button secondary" id="assistant-save-public-notebook" type="button">Save to notebook</button>
+          </section>
+          </div>
+          <div class="hidden" id="pal-materials-panel">
+          <p class="calendar-help">Upload materials and manage the source notes and extracted text Pal can search.</p>
+          <section class="google-connection-card assistant-card" aria-label="Uploaded materials">
+            <h2 class="settings-card-title">Upload materials</h2>
+            <label for="assistant-file">Upload text, PDF, Word, or an image</label>
+            <input id="assistant-file" type="file" accept=".txt,.md,.pdf,.docx,image/png,image/jpeg,image/webp">
+            <p class="calendar-help">Text extraction and English image OCR run on this device. PDFs are limited to 20 pages and 10 MB; images in Word files are not scanned. Only extracted text is saved; originals are not retained.</p>
           </section>
           <section class="google-connection-card assistant-card" aria-label="Saved notes and materials">
             <h2 class="settings-card-title">Saved notes and materials</h2>
             <div id="assistant-items"></div>
           </section>
+          </div>
         </section>
 
         <section class="page-section hidden" id="pal-notes-view">
@@ -246,7 +261,7 @@
               <div>
                 <p class="eyebrow">YOUR APP</p>
                 <h2>Appearance and installation</h2>
-                <label class="google-connection-copy" for="theme-select">Light color theme</label>
+                <label class="google-connection-copy" for="theme-select">Color theme</label>
               </div>
               <div class="google-actions">
                 <select class="theme-select" id="theme-select">
@@ -254,6 +269,7 @@
                   <option value="lavender">Lavender</option>
                   <option value="sunrise">Sunrise</option>
                   <option value="sky">Sky</option>
+                  <option value="dark">Dark</option>
                 </select>
                 <button class="install-button" id="install-button" type="button">Install app</button>
               </div>

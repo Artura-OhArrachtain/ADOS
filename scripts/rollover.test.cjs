@@ -91,6 +91,20 @@ function sharedStorage(initialTasks) {
   };
 }
 
+test("dark theme persists and existing themes remain selectable", () => {
+  const shared = sharedStorage([]);
+  const first = createApp([], undefined, shared);
+  vm.runInContext('applyTheme("dark")', first.context);
+  assert.equal(first.storage.get("daylight.theme.v1"), "dark");
+  assert.equal(first.document.body.dataset.theme, "dark");
+  const reloaded = createApp([], undefined, shared);
+  assert.equal(reloaded.document.body.dataset.theme, "dark");
+  assert.equal(reloaded.document.querySelector("#theme-select").value, "dark");
+  vm.runInContext('applyTheme("lavender")', reloaded.context);
+  assert.equal(reloaded.document.body.dataset.theme, "lavender");
+  assert.equal(reloaded.storage.get("daylight.theme.v1"), "lavender");
+});
+
 test("concurrent tabs merge independent edits without losing new tasks", async () => {
   const shared = sharedStorage([task("a", "2026-12-04")]);
   const first = createApp([], undefined, shared);

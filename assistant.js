@@ -15,7 +15,12 @@ const publicAnswer = document.querySelector("#assistant-public-answer");
 const recordButton = document.querySelector("#assistant-record");
 const notebookName = document.querySelector("#pal-notebook-name");
 const notebookSelect = document.querySelector("#pal-notebook-select");
-const answerNotebookSelect = document.querySelector("#assistant-notebook-select");
+const notebookSelects = [
+  notebookSelect,
+  document.querySelector("#assistant-note-notebook-select"),
+  document.querySelector("#assistant-notebook-select"),
+  document.querySelector("#assistant-public-notebook-select")
+];
 const notebookEntries = document.querySelector("#pal-notebook-entries");
 const entryTitle = document.querySelector("#pal-entry-title");
 const entryText = document.querySelector("#pal-entry-text");
@@ -27,6 +32,8 @@ let currentAccount = "";
 let accountRevision = 0;
 let notebookQueue = Promise.resolve();
 let lastQuestion = "";
+let privateAnswer;
+let publicSearchAnswer;
 let recorder;
 let requestId = 0;
 const pending = new Map();
@@ -146,24 +153,22 @@ async function notebookRequest(operation, expectedAccount = window.ADOSAzureSync
 
 function renderNotebooks() {
   const selected = notebookSelect.value;
-  notebookSelect.replaceChildren();
-  answerNotebookSelect.replaceChildren();
-  if (!notebooks.length) {
-    const option = document.createElement("option");
-    option.value = "";
-    option.textContent = "Create a notebook first";
-    notebookSelect.append(option);
-    answerNotebookSelect.append(option.cloneNode(true));
+  for (const select of notebookSelects) {
+    select.replaceChildren();
+    if (!notebooks.length) {
+      const option = document.createElement("option");
+      option.value = "";
+      option.textContent = "Create a notebook first";
+      select.append(option);
+    }
+    for (const notebook of notebooks) {
+      const option = document.createElement("option");
+      option.value = notebook.id;
+      option.textContent = notebook.title;
+      select.append(option);
+    }
+    if (notebooks.some((notebook) => notebook.id === selected)) select.value = selected;
   }
-  for (const notebook of notebooks) {
-    const option = document.createElement("option");
-    option.value = notebook.id;
-    option.textContent = notebook.title;
-    notebookSelect.append(option);
-    answerNotebookSelect.append(option.cloneNode(true));
-  }
-  if (notebooks.some((notebook) => notebook.id === selected)) notebookSelect.value = selected;
-  answerNotebookSelect.value = notebookSelect.value;
   notebookEntries.replaceChildren();
   const notebook = notebooks.find((entry) => entry.id === notebookSelect.value);
   if (!notebook) return;
@@ -226,27 +231,12 @@ async function saveNotebookEntry(title, text, sources, account = window.ADOSAzur
   setStatus("Saved to Pal's Notes and synced to your Azure account.");
 }
 
-function addSaveAnswerButton(container, account, title, text, sources) {
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = "calendar-action-button secondary";
-  button.textContent = "Save answer to selected notebook";
-  button.addEventListener("click", async () => {
-    try {
-      await saveNotebookEntry(title, text, sources, account);
-    } catch (error) {
-      console.error("Could not save Pal's answer.", error);
-      setStatus(error.message);
-    }
+for (const select of notebookSelects) {
+  select.addEventListener("change", () => {
+    notebookSelect.value = select.value;
+    renderNotebooks();
   });
-  container.append(button);
 }
-
-notebookSelect.addEventListener("change", renderNotebooks);
-answerNotebookSelect.addEventListener("change", () => {
-  notebookSelect.value = answerNotebookSelect.value;
-  renderNotebooks();
-});
 document.querySelector("#pal-create-notebook").addEventListener("click", async () => {
   try {
     const title = notebookName.value.trim();
@@ -389,6 +379,31 @@ document.querySelector("#assistant-save-note").addEventListener("click", async (
   }
 });
 
+document.querySelector("#assistant-save-note-notebook").addEventListener("click", async () => {
+  try {
+    await saveNotebookEntry(noteInput.value.trim().slice(0, 80), noteInput.value, []);
+  } catch (error) {
+    console.error("Could not save note to notebook.", error);
+    setStatus(error.message);
+  }
+});
+
+for (const [selector, getAnswer] of [
+  ["#assistant-save-answer-notebook", () => privateAnswer],
+  ["#assistant-save-public-notebook", () => publicSearchAnswer]
+]) {
+  document.querySelector(selector).addEventListener("click", async () => {
+    try {
+      const answer = getAnswer();
+      if (!answer) throw new Error("Generate an answer before saving it to a notebook.");
+      await saveNotebookEntry(answer.title, answer.text, answer.sources, answer.account);
+    } catch (error) {
+      console.error("Could not save Pal's answer.", error);
+      setStatus(error.message);
+    }
+  });
+}
+
 fileInput.addEventListener("change", async () => {
   const file = fileInput.files?.[0];
   if (!file) return;
@@ -415,11 +430,12 @@ document.querySelector("#assistant-ask").addEventListener("click", async () => {
     if (!excerpts.length) throw new Error("No matching notes or materials found. Try different words.");
     setStatus("Preparing a local answer; the first model download may be large…");
     const account = window.ADOSAzureSync.accountId();
+    const revision = accountRevision;
     const result = await localAI("answer", {
       question,
       excerpts: excerpts.map((entry) => entry.text)
     });
-    if (window.ADOSAzureSync.accountId() !== account) throw new Error("The signed-in account changed.");
+    if (window.ADOSAzureSync.accountId() !== account || accountRevision !== revision) throw new Error("The signed-in account changed.");
     if (typeof result.answer !== "string" || !excerpts[result.index]) throw new Error("Pal returned an invalid answer.");
     answerElement.replaceChildren();
     const response = document.createElement("p");
@@ -434,9 +450,10 @@ document.querySelector("#assistant-ask").addEventListener("click", async () => {
       source.append(heading, text);
       answerElement.append(source);
     }
-    addSaveAnswerButton(answerElement, account, question, `Question: ${question}\n\nAnswer: ${result.answer}`, [{
-      title: excerpts[result.index].title.slice(0, 200), text: excerpts[result.index].text
-    }]);
+    privateAnswer = {
+      account, title: question, text: `Question: ${question}\n\nAnswer: ${result.answer}`,
+      sources: [{ title: excerpts[result.index].title.slice(0, 200), text: excerpts[result.index].text }]
+    };
     lastQuestion = question;
     setStatus("Answer generated on this device. Check the source excerpts.");
   } catch (error) {
@@ -449,10 +466,11 @@ document.querySelector("#assistant-public-search").addEventListener("click", asy
   try {
     const account = window.ADOSAzureSync?.accountId();
     if (!account) throw new Error("Sign in to task sync before searching.");
+    const revision = accountRevision;
     const query = publicQuery.value.trim();
     if (!query) throw new Error("Enter a public question first.");
     const token = await window.ADOSAzureSync.accessToken();
-    if (window.ADOSAzureSync.accountId() !== account) throw new Error("The signed-in account changed.");
+    if (window.ADOSAzureSync.accountId() !== account || accountRevision !== revision) throw new Error("The signed-in account changed.");
     setStatus("Searching the public web with Groq and Exa…");
     const response = await fetch(`${apiUrl}/public-search`, {
       method: "POST",
@@ -462,7 +480,7 @@ document.querySelector("#assistant-public-search").addEventListener("click", asy
     });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || `Public search failed (HTTP ${response.status}).`);
-    if (window.ADOSAzureSync.accountId() !== account) throw new Error("The signed-in account changed.");
+    if (window.ADOSAzureSync.accountId() !== account || accountRevision !== revision) throw new Error("The signed-in account changed.");
     if (typeof result.answer !== "string" || !Array.isArray(result.sources)) throw new Error("Invalid public search response.");
     publicAnswer.replaceChildren();
     const answer = document.createElement("p");
@@ -486,9 +504,11 @@ document.querySelector("#assistant-public-search").addEventListener("click", asy
       list.append(item);
     }
     publicAnswer.append(list);
-    addSaveAnswerButton(publicAnswer, account, query, `Question: ${query}\n\nAnswer: ${result.answer}`, result.sources
-      .filter((source) => typeof source.title === "string" && typeof source.url === "string")
-      .slice(0, 10).map((source) => ({ title: source.title.slice(0, 200), url: source.url })));
+    publicSearchAnswer = {
+      account, title: query, text: `Question: ${query}\n\nAnswer: ${result.answer}`,
+      sources: result.sources.filter((source) => typeof source.title === "string" && typeof source.url === "string")
+        .slice(0, 10).map((source) => ({ title: source.title.slice(0, 200), url: source.url }))
+    };
     setStatus("Public search complete. Check the linked sources.");
   } catch (error) {
     console.error("Could not search the public web.", error);
@@ -569,6 +589,8 @@ async function refreshAccount() {
     items = [];
     notebooks = [];
     lastQuestion = "";
+    privateAnswer = undefined;
+    publicSearchAnswer = undefined;
     noteInput.value = "";
     questionInput.value = "";
     answerElement.replaceChildren();
@@ -597,4 +619,16 @@ async function refreshAccount() {
 window.addEventListener("ados:sync-auth-changed", () => void refreshAccount());
 document.querySelector('[data-view="assistant"]').addEventListener("click", () => void refreshAccount());
 document.querySelector('[data-view="pal-notes"]').addEventListener("click", () => void refreshAccount());
+const helperButton = document.querySelector("#pal-show-helper");
+const materialsButton = document.querySelector("#pal-show-materials");
+for (const [button, showMaterials] of [[helperButton, false], [materialsButton, true]]) {
+  button.addEventListener("click", () => {
+    document.querySelector("#pal-helper-panel").classList.toggle("hidden", showMaterials);
+    document.querySelector("#pal-materials-panel").classList.toggle("hidden", !showMaterials);
+    helperButton.setAttribute("aria-pressed", String(!showMaterials));
+    materialsButton.setAttribute("aria-pressed", String(showMaterials));
+    if (showMaterials) void refreshAccount();
+  });
+}
+renderNotebooks();
 void refreshAccount();

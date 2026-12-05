@@ -87,6 +87,28 @@ body[data-theme="sky"] {
   --gold: #ad740c;
 }
 
+body[data-theme="dark"] {
+  color-scheme: dark;
+  --page-bg: #18131e;
+  --sidebar-bg: #211a27;
+  --card-bg: #292130;
+  --subtle-bg: #231b2a;
+  --note-bg: #35243e;
+  --ink: #e8d8f1;
+  --muted: #c6b7cd;
+  --accent: #7844aa;
+  --accent-strong: #d9b7f4;
+  --accent-soft: #422d50;
+  --accent-hover: #3a2a46;
+  --accent-ring: #ba8cdd;
+  --accent-mark: #cba7ed;
+  --accent-badge: #422e50;
+  --accent-badge-ink: #ecd7fa;
+  --progress-track: #514255;
+  --border: #514358;
+  --gold: #e6bd71;
+}
+
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body { margin: 0; min-width: 320px; min-height: 100vh; color: var(--ink); background: var(--page-bg); transition: background .2s, color .2s; }
@@ -190,6 +212,7 @@ h1 { margin-bottom: 7px; font-size: clamp(29px, 4vw, 37px); font-weight: 700; }
 .google-connection-header h2 { margin: 0 0 7px; font-size: 15px; }
 .settings-card-title { margin: 0 0 12px; font-size: 15px; }
 .assistant-card { margin: 18px 0; }
+.pal-section-nav { margin: 18px 0; }
 .assistant-card label { display: block; margin: 9px 0; color: var(--muted); font-size: 12px; }
 .assistant-card textarea { display: block; width: 100%; margin-bottom: 10px; padding: 10px; border: 1px solid var(--border); border-radius: 9px; color: var(--ink); background: var(--card-bg); resize: vertical; }
 .assistant-card input[type="text"], .assistant-card select { max-width: 100%; padding: 9px; border: 1px solid var(--border); border-radius: 9px; color: var(--ink); background: var(--card-bg); }
@@ -209,6 +232,17 @@ h1 { margin-bottom: 7px; font-size: clamp(29px, 4vw, 37px); font-weight: 700; }
 .calendar-action-button:hover { background: var(--accent-strong); border-color: var(--accent-strong); }
 .calendar-action-button.secondary { color: var(--accent-strong); background: var(--card-bg); border-color: var(--border); }
 .calendar-action-button.secondary:hover { background: var(--accent-soft); border-color: var(--accent-ring); }
+.pal-section-nav .calendar-action-button[aria-pressed="true"] { color: #fff; background: var(--accent); border-color: var(--accent); }
+body[data-theme="dark"] .add-button:hover,
+body[data-theme="dark"] .calendar-action-button:not(.secondary):hover { background: #8848ad; border-color: #8848ad; }
+body[data-theme="dark"] .calendar-day.is-today,
+body[data-theme="dark"] .text-button,
+body[data-theme="dark"] .google-event-symbol,
+body[data-theme="dark"] a { color: var(--accent-strong); }
+body[data-theme="dark"] .category-tag.work { background: #4a2d4d; color: #f0d7f0; }
+body[data-theme="dark"] .category-tag.home { background: #493a24; color: #f4dda3; }
+body[data-theme="dark"] .category-tag.health { background: #244440; color: #bde8df; }
+body[data-theme="dark"] .delete-task:hover { background: #4a2d43; color: #f4bfdf; }
 .calendar-help { margin: 9px 0 0; color: var(--muted); font-size: 10px; line-height: 1.5; }
 .planner-layout { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(250px, .85fr); gap: 18px; }
 .calendar-card, .selected-day-card { background: var(--card-bg); border: 1px solid var(--border); border-radius: 15px; padding: 22px; }
@@ -238,6 +272,7 @@ h1 { margin-bottom: 7px; font-size: clamp(29px, 4vw, 37px); font-weight: 700; }
 .google-event-symbol { width: 19px; flex: 0 0 19px; color: var(--accent); text-align: center; font-size: 14px; }
 .google-event-link { color: var(--accent-strong); text-decoration: none; font-size: 15px; }
 .google-event-link:hover { color: var(--accent); }
+body[data-theme="dark"] .google-event-link:hover { color: var(--ink); }
 .text-button { margin-top: 15px; padding: 8px 0; border: 0; color: var(--accent); background: transparent; font-size: 11px; font-weight: 600; cursor: pointer; }
 .text-button:hover { color: var(--accent-strong); }
 .all-heading { margin-top: 30px; align-items: center; }
