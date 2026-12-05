@@ -10,6 +10,10 @@ The Azure frontend is available at [ADOS on Azure](https://kind-pond-0d7c21c1e.6
 
 The Android app uses local notifications rather than Firebase Cloud Messaging. A background reminder was delivered on a test device; changes made on another device cannot update Android reminders until it synchronizes. Older installations may still have registrations in the retained legacy reminder service.
 
+The experimental AI helper, Pal, keeps source notes and extracted document text in your Azure account. The separate Pal's Notes tab lets you create multiple synced notebooks and manually save notes or selected answers with their source excerpts or links; choose the destination notebook in Pal. Existing source materials remain separate. Remove a notebook's entries before deleting the notebook. Pal can search saved notebook entries alongside source materials. Transcription, OCR and answers from saved material run on-device after model downloads. Public search is separate: only the manually entered public question is sent to Groq and Exa, so do not enter private information there. Search links come from provider results and should be checked independently. Pal retrieves short extracts rather than maintaining a full generative conversation.
+
+Uploads are limited to 10 MB, PDF documents to 20 pages, and OCR to English. Images in Word documents are not scanned, and images on PDF pages that already contain text may be missed. Originals and recordings are not retained. Pal's Notes supports up to 30 notebooks and 100 total notebook entries; notes, materials and notebooks share a 900 KB account storage limit. The API reads `GROQ_API_KEY` from the `groq-ados` Azure Key Vault secret; Groq and Exa usage is subject to their current limits and pricing.
+
 ## Features
 
 - Capture tasks with dates, reminder times, and categories.

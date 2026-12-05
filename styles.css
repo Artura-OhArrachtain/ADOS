@@ -189,6 +189,15 @@ h1 { margin-bottom: 7px; font-size: clamp(29px, 4vw, 37px); font-weight: 700; }
 .google-connection-header { display: flex; align-items: center; justify-content: space-between; gap: 18px; }
 .google-connection-header h2 { margin: 0 0 7px; font-size: 15px; }
 .settings-card-title { margin: 0 0 12px; font-size: 15px; }
+.assistant-card { margin: 18px 0; }
+.assistant-card label { display: block; margin: 9px 0; color: var(--muted); font-size: 12px; }
+.assistant-card textarea { display: block; width: 100%; margin-bottom: 10px; padding: 10px; border: 1px solid var(--border); border-radius: 9px; color: var(--ink); background: var(--card-bg); resize: vertical; }
+.assistant-card input[type="text"], .assistant-card select { max-width: 100%; padding: 9px; border: 1px solid var(--border); border-radius: 9px; color: var(--ink); background: var(--card-bg); }
+.assistant-card input[type="file"] { max-width: 100%; font-size: 12px; }
+.assistant-card button { margin-top: 5px; }
+.assistant-item { padding: 10px 0; border-top: 1px solid var(--border); font-size: 12px; overflow-wrap: anywhere; }
+.assistant-item pre, #assistant-answer pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+#assistant-status { margin-bottom: 20px; }
 .google-connection-copy { max-width: 520px; margin: 0; color: var(--muted); font-size: 11px; line-height: 1.55; }
 .google-actions { display: flex; flex: 0 0 auto; flex-wrap: wrap; gap: 7px; }
 .calendar-action-button:disabled { cursor: wait; opacity: .65; }

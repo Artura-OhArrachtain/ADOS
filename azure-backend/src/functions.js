@@ -6,12 +6,15 @@ const { DefaultAzureCredential } = require("@azure/identity");
 const { SyncError } = require("./task-state");
 const { createTaskStore } = require("./task-store");
 const { createWebPushStore } = require("./web-push-store");
+const { createAssistantStore } = require("./assistant-store");
+const { publicSearch } = require("./public-search");
 const { verifyAccessToken } = require("./auth");
 const webPush = require("web-push");
 
 let store;
 let verifier;
 let pushStore;
+let assistantStore;
 
 function getStore() {
   if (!store) {
@@ -31,6 +34,16 @@ function getPushStore() {
     pushStore = createWebPushStore(client.database("ados").container("task-state"));
   }
   return pushStore;
+}
+
+function getAssistantStore() {
+  if (!assistantStore) {
+    const endpoint = process.env.COSMOS_ENDPOINT;
+    if (!endpoint) throw new Error("COSMOS_ENDPOINT is not configured.");
+    const client = new CosmosClient({ endpoint, aadCredentials: new DefaultAzureCredential() });
+    assistantStore = createAssistantStore(client.database("ados").container("task-state"));
+  }
+  return assistantStore;
 }
 
 async function authenticate(request) {
@@ -80,6 +93,87 @@ app.http("tasks", {
   methods: ["GET", "POST"],
   authLevel: "anonymous",
   handler
+});
+
+async function assistantHandler(request, context) {
+  try {
+    const userId = await authenticate(request);
+    const assistant = getAssistantStore();
+    if (request.method === "GET") return { jsonBody: { items: await assistant.read(userId) } };
+    const text = await request.text();
+    if (Buffer.byteLength(text, "utf8") > 130_000) throw new SyncError(413, "Assistant request is too large.");
+    let operation;
+    try {
+      operation = JSON.parse(text);
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+      throw new SyncError(400, "Assistant request must be valid JSON.");
+    }
+    return { jsonBody: { items: await assistant.apply(userId, operation) } };
+  } catch (error) {
+    if (error instanceof SyncError) return { status: error.status, jsonBody: { error: error.message } };
+    context.error("Assistant storage failed.", error);
+    return { status: 500, jsonBody: { error: "Assistant storage failed. Please try again." } };
+  }
+}
+
+app.http("assistant", {
+  route: "assistant",
+  methods: ["GET", "POST"],
+  authLevel: "anonymous",
+  handler: assistantHandler
+});
+
+app.http("assistantNotebooks", {
+  route: "assistant/notebooks",
+  methods: ["GET", "POST"],
+  authLevel: "anonymous",
+  handler: async (request, context) => {
+    try {
+      const userId = await authenticate(request);
+      const assistant = getAssistantStore();
+      if (request.method === "GET") return { jsonBody: { notebooks: await assistant.readNotebooks(userId) } };
+      const text = await request.text();
+      if (Buffer.byteLength(text, "utf8") > 130_000) throw new SyncError(413, "Notebook request is too large.");
+      let operation;
+      try {
+        operation = JSON.parse(text);
+      } catch (error) {
+        if (!(error instanceof SyntaxError)) throw error;
+        throw new SyncError(400, "Notebook request must be valid JSON.");
+      }
+      return { jsonBody: { notebooks: await assistant.applyNotebook(userId, operation) } };
+    } catch (error) {
+      if (error instanceof SyncError) return { status: error.status, jsonBody: { error: error.message } };
+      context.error("Notebook storage failed.", error);
+      return { status: 500, jsonBody: { error: "Notebook storage failed. Please try again." } };
+    }
+  }
+});
+
+app.http("publicSearch", {
+  route: "assistant/public-search",
+  methods: ["POST"],
+  authLevel: "anonymous",
+  handler: async (request, context) => {
+    try {
+      await authenticate(request);
+      const text = await request.text();
+      if (Buffer.byteLength(text, "utf8") > 5000) throw new SyncError(413, "Public search request is too large.");
+      let body;
+      try {
+        body = JSON.parse(text);
+      } catch (error) {
+        if (!(error instanceof SyntaxError)) throw error;
+        throw new SyncError(400, "Public search request must be valid JSON.");
+      }
+      return { jsonBody: await publicSearch(body, process.env.GROQ_API_KEY) };
+    } catch (error) {
+      if (error instanceof SyncError) return { status: error.status, jsonBody: { error: error.message } };
+      context.error("Public search failed.", error.message);
+      return { status: 502, jsonBody: { error: "Public search is unavailable. Please try again later." } };
+    }
+  }
 });
 
 async function remindersHandler(request, context) {

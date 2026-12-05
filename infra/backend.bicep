@@ -222,6 +222,7 @@ resource app 'Microsoft.Web/sites@2024-11-01' = {
         { name: 'WEB_PUSH_PUBLIC_KEY', value: webPushPublicKey }
         { name: 'WEB_PUSH_PRIVATE_KEY', value: '@Microsoft.KeyVault(VaultName=adoskv${suffix};SecretName=web-push-private-key)' }
         { name: 'WEB_PUSH_SUBJECT', value: 'https://kind-pond-0d7c21c1e.6.azurestaticapps.net/' }
+        { name: 'GROQ_API_KEY', value: '@Microsoft.KeyVault(VaultName=adoskv${suffix};SecretName=groq-ados)' }
       ]
     }
   }

@@ -1,9 +1,11 @@
-const CACHE_NAME = "daylight-shell-v28";
+const CACHE_NAME = "daylight-shell-v33";
 const APP_SHELL = [
   "./",
   "./index.html",
   "./styles.css",
   "./app.js",
+  "./assistant.js",
+  "./assistant-worker.js",
   "./auth.js",
   "./azure-sync.js",
   "./native-google-auth.js",
@@ -19,6 +21,8 @@ const APP_SHELL = [
   "./nav-home.png",
   "./nav-planner.png",
   "./nav-all-tasks.png",
+  "./nav-pal.png",
+  "./nav-pal-notes.png",
   "./nav-home.svg",
   "./nav-planner.svg",
   "./nav-all-tasks.svg"
