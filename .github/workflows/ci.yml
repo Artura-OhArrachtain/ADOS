@@ -27,7 +27,8 @@ jobs:
           java-version: "21"
           cache: gradle
       - uses: android-actions/setup-android@v3
-      - run: sdkmanager "platforms;android-36"
+        with:
+          packages: "platform-tools platforms;android-36"
       - run: npm ci
       - run: npm ci --prefix azure-backend
       - run: node --test scripts/*.test.mjs scripts/*.test.cjs azure-backend/test/*.test.js
