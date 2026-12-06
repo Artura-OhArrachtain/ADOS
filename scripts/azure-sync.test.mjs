@@ -75,6 +75,26 @@ test("Android sign-in reads AppAuth's nested absolute token expiration", async (
   vm.runInContext("clearTimeout(syncTimer)", client.context);
 });
 
+test("an expired request from an old session cannot sign out a newer session", async () => {
+  const client = createClient();
+  let rejectSync;
+  let syncStarted;
+  client.context.pendingSync = new Promise((_, reject) => { rejectSync = reject; });
+  const started = new Promise((resolve) => { syncStarted = resolve; });
+  client.context.syncStarted = syncStarted;
+  vm.runInContext(`
+    accountId = "${accountId}";
+    synchronize = () => { syncStarted(); return pendingSync; };
+    scheduleSync(0);
+  `, client.context);
+  await started;
+  vm.runInContext('generation += 1; setStatus("New session");', client.context);
+  rejectSync(vm.runInContext('new ReauthenticationRequired("Old session expired")', client.context));
+  await new Promise(setImmediate);
+  assert.equal(vm.runInContext("accountId", client.context), accountId);
+  assert.equal(client.elements.get("#sync-status").textContent, "New session");
+});
+
 test("user recovery preserves a locally edited task rejected after a remote deletion", async () => {
   const edited = { ...task, completed: true };
   const client = createClient({

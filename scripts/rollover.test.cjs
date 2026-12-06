@@ -105,6 +105,19 @@ test("dark theme persists and existing themes remain selectable", () => {
   assert.equal(reloaded.storage.get("daylight.theme.v1"), "lavender");
 });
 
+test("calendar import skips UIDs too long for task sync", () => {
+  const app = createApp([]);
+  const result = vm.runInContext(`importCalendarText([
+    "BEGIN:VCALENDAR",
+    "BEGIN:VEVENT", "UID:" + "a".repeat(1024), "SUMMARY:Valid", "DTSTART;VALUE=DATE:20261205", "END:VEVENT",
+    "BEGIN:VEVENT", "UID:" + "b".repeat(1025), "SUMMARY:Too long", "DTSTART;VALUE=DATE:20261205", "END:VEVENT",
+    "END:VCALENDAR"
+  ].join("\\n"))`, app.context);
+  assert.equal(result.imported, 1);
+  assert.equal(result.skipped, 1);
+  assert.equal(vm.runInContext("tasks.length", app.context), 1);
+});
+
 test("concurrent tabs merge independent edits without losing new tasks", async () => {
   const shared = sharedStorage([task("a", "2026-12-04")]);
   const first = createApp([], undefined, shared);

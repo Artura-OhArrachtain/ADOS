@@ -157,8 +157,11 @@ function scheduleSync(delay = 800) {
   if (!accountId || conflict) return;
   clearTimeout(syncTimer);
   syncTimer = setTimeout(() => {
+    const expectedAccount = accountId;
+    const expectedGeneration = generation;
     void synchronize().catch((error) => {
       console.error("Task synchronization failed.", error);
+      if (accountId !== expectedAccount || generation !== expectedGeneration) return;
       if (error instanceof ReauthenticationRequired) {
         accountId = "";
         generation += 1;

@@ -677,7 +677,7 @@ function importCalendarText(text) {
     const sourceId = getIcsProperty(event, "X-DAYLIGHT-TASK-ID")?.value.trim();
     const status = getIcsProperty(event, "STATUS")?.value.trim().toUpperCase();
     if (
-      !uid ||
+      !uid || uid.length > 1024 ||
       status === "CANCELLED" ||
       getIcsProperty(event, "RRULE") ||
       getIcsProperty(event, "RDATE") ||

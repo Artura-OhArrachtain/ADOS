@@ -1,4 +1,4 @@
-const CACHE_NAME = "daylight-shell-v36";
+const CACHE_NAME = "daylight-shell-v37";
 const APP_SHELL = [
   "./",
   "./index.html",
@@ -18,9 +18,6 @@ const APP_SHELL = [
   "./icon-180.svg",
   "./icon-192.svg",
   "./icon-512.svg",
-  "./nav-home.png",
-  "./nav-planner.png",
-  "./nav-all-tasks.png",
   "./nav-pal.png",
   "./nav-pal-notes.png",
   "./nav-home.svg",

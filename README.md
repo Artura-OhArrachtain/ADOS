@@ -23,7 +23,7 @@ Uploads are limited to 10 MB, PDF documents to 20 pages, and OCR to English. Ima
 - Get in-app reminders while ADOS is open.
 - Install the app on supported desktop and mobile browsers; the app shell is cached for offline use.
 - Install the Android APK directly; tasks and preferences remain on the device.
-- Import and export calendar events with `.ics` files.
+- Import and export calendar events with `.ics` files. Events with UIDs over 1,024 characters are skipped so imported tasks remain compatible with sync.
 - **Optionally connect Google Calendar**: dated ADOS tasks sync to the primary calendar, while Google-only events are shown read-only.
 - Browser Web Push uses an Azure-backed schedule but delivery is unverified. Android uses local notifications; existing legacy clients may still use Firebase.
 

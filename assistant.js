@@ -30,6 +30,7 @@ let items = [];
 let notebooks = [];
 let currentAccount = "";
 let accountRevision = 0;
+let itemQueue = Promise.resolve();
 let notebookQueue = Promise.resolve();
 let lastQuestion = "";
 let privateAnswer;
@@ -69,26 +70,32 @@ function localAI(action, data) {
   });
 }
 
-async function request(operation, expectedAccount) {
-  const account = window.ADOSAzureSync?.accountId();
-  if (!account) throw new Error("Sign in to task sync before using the helper.");
-  if (expectedAccount && account !== expectedAccount) throw new Error("The signed-in account changed. Nothing was saved.");
-  const token = await window.ADOSAzureSync.accessToken();
-  if (window.ADOSAzureSync.accountId() !== account) throw new Error("The signed-in account changed.");
-  const response = await fetch(apiUrl, {
-    method: operation ? "POST" : "GET",
-    headers: operation
-      ? { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }
-      : { Authorization: `Bearer ${token}` },
-    body: operation ? JSON.stringify(operation) : undefined,
-    cache: "no-store"
-  });
-  const body = await response.json();
-  if (!response.ok) throw new Error(body.error || `Assistant storage failed (HTTP ${response.status}).`);
-  if (window.ADOSAzureSync.accountId() !== account) throw new Error("The signed-in account changed.");
-  if (!Array.isArray(body.items)) throw new Error("Assistant storage returned an invalid response.");
-  items = body.items;
-  renderItems();
+async function request(operation, expectedAccount = window.ADOSAzureSync?.accountId()) {
+  const revision = accountRevision;
+  const execute = async () => {
+    const account = window.ADOSAzureSync?.accountId();
+    if (!account) throw new Error("Sign in to task sync before using the helper.");
+    if (account !== expectedAccount || accountRevision !== revision) throw new Error("The signed-in account changed. Nothing was saved.");
+    const token = await window.ADOSAzureSync.accessToken();
+    if (window.ADOSAzureSync.accountId() !== account || accountRevision !== revision) throw new Error("The signed-in account changed.");
+    const response = await fetch(apiUrl, {
+      method: operation ? "POST" : "GET",
+      headers: operation
+        ? { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }
+        : { Authorization: `Bearer ${token}` },
+      body: operation ? JSON.stringify(operation) : undefined,
+      cache: "no-store"
+    });
+    const body = await response.json();
+    if (!response.ok) throw new Error(body.error || `Assistant storage failed (HTTP ${response.status}).`);
+    if (window.ADOSAzureSync.accountId() !== account || accountRevision !== revision) throw new Error("The signed-in account changed.");
+    if (!Array.isArray(body.items)) throw new Error("Assistant storage returned an invalid response.");
+    items = body.items;
+    renderItems();
+  };
+  const result = itemQueue.then(execute);
+  itemQueue = result.then(() => undefined, () => undefined);
+  return result;
 }
 
 function renderItems() {
@@ -239,13 +246,14 @@ for (const select of notebookSelects) {
 }
 document.querySelector("#pal-create-notebook").addEventListener("click", async () => {
   try {
-    const title = notebookName.value.trim();
+    const draft = notebookName.value;
+    const title = draft.trim();
     if (!title) throw new Error("Enter a notebook name.");
     const id = crypto.randomUUID();
     await notebookRequest({ action: "create-notebook", id, title });
     notebookSelect.value = id;
     renderNotebooks();
-    notebookName.value = "";
+    if (notebookName.value === draft) notebookName.value = "";
     setStatus("Notebook created and synced.");
   } catch (error) {
     console.error("Could not create notebook.", error);
@@ -254,9 +262,10 @@ document.querySelector("#pal-create-notebook").addEventListener("click", async (
 });
 document.querySelector("#pal-rename-notebook").addEventListener("click", async () => {
   try {
-    if (!notebookSelect.value || !notebookName.value.trim()) throw new Error("Select a notebook and enter its new name.");
-    await notebookRequest({ action: "rename-notebook", id: notebookSelect.value, title: notebookName.value.trim() });
-    notebookName.value = "";
+    const draft = notebookName.value;
+    if (!notebookSelect.value || !draft.trim()) throw new Error("Select a notebook and enter its new name.");
+    await notebookRequest({ action: "rename-notebook", id: notebookSelect.value, title: draft.trim() });
+    if (notebookName.value === draft) notebookName.value = "";
     setStatus("Notebook renamed and synced.");
   } catch (error) {
     console.error("Could not rename notebook.", error);
@@ -279,9 +288,13 @@ document.querySelector("#pal-delete-notebook").addEventListener("click", async (
 });
 document.querySelector("#pal-save-entry").addEventListener("click", async () => {
   try {
-    await saveNotebookEntry(entryTitle.value.trim(), entryText.value, []);
-    entryTitle.value = "";
-    entryText.value = "";
+    const title = entryTitle.value;
+    const text = entryText.value;
+    await saveNotebookEntry(title.trim(), text, []);
+    if (entryTitle.value === title && entryText.value === text) {
+      entryTitle.value = "";
+      entryText.value = "";
+    }
   } catch (error) {
     console.error("Could not save notebook note.", error);
     setStatus(error.message);
@@ -371,8 +384,9 @@ async function extract(file) {
 
 document.querySelector("#assistant-save-note").addEventListener("click", async () => {
   try {
-    await save("note", noteInput.value.trim().slice(0, 80), noteInput.value);
-    noteInput.value = "";
+    const draft = noteInput.value;
+    await save("note", draft.trim().slice(0, 80), draft);
+    if (noteInput.value === draft) noteInput.value = "";
   } catch (error) {
     console.error("Could not save note.", error);
     setStatus(error.message);

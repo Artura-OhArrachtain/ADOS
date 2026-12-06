@@ -9,7 +9,6 @@ const webAssets = [
   "index.html",
   "styles.css",
   "app.js",
-  "native-google-auth.js",
   "google-calendar-config.js",
   "GOOGLE_CALENDAR_SETUP.md",
   "manifest.webmanifest",
@@ -19,9 +18,6 @@ const webAssets = [
   "icon-180.svg",
   "icon-192.svg",
   "icon-512.svg",
-  "nav-home.png",
-  "nav-planner.png",
-  "nav-all-tasks.png",
   "nav-pal.png",
   "nav-pal-notes.png",
   "nav-home.svg",
@@ -30,7 +26,7 @@ const webAssets = [
 ];
 
 await mkdir(outputDirectory, { recursive: true });
-await Promise.all(["firebase-config.js", "firebase-options.js"].map((file) =>
+await Promise.all(["firebase-config.js", "firebase-options.js", "nav-home.png", "nav-planner.png", "nav-all-tasks.png"].map((file) =>
   rm(resolve(outputDirectory, file), { force: true })
 ));
 await Promise.all(webAssets.map((file) =>

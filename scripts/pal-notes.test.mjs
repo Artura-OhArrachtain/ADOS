@@ -6,7 +6,7 @@ import vm from "node:vm";
 const source = (await readFile(new URL("../assistant.js", import.meta.url), "utf8"))
   .replace(/^import .*;\n/gm, "");
 
-function createPal() {
+function createPal({ beforeFetch } = {}) {
   class Element {
     constructor(select = false) {
       this.select = select;
@@ -74,6 +74,8 @@ function createPal() {
     fetch: async (url, options) => {
       const operation = options.body && JSON.parse(options.body);
       requests.push({ url, operation });
+      const readItems = !operation && url.endsWith("/assistant") ? structuredClone(items) : null;
+      if (beforeFetch) await beforeFetch({ url, operation });
       if (operation?.action === "add-entry") {
         books.find((book) => book.id === operation.notebookId).entries.push({
           id: operation.id, title: operation.title, text: operation.text, sources: operation.sources
@@ -84,13 +86,132 @@ function createPal() {
       return { ok: true, json: async () => {
         if (url.endsWith("/notebooks")) return { notebooks: structuredClone(books) };
         if (url.endsWith("/public-search")) return { answer: "Public answer", sources: [{ title: "Public source", url: "https://example.com/" }] };
-        return { items: structuredClone(items) };
+        return { items: readItems || structuredClone(items) };
       } };
     }
   });
   vm.runInContext(source, context);
   return { context, elements, books, items, requests, setAccount(value) { account = value; } };
 }
+
+test("overlapping source refresh and save retain the newly saved item", async () => {
+  let releaseRead;
+  let readStarted;
+  let holdRead = false;
+  const started = new Promise((resolve) => { readStarted = resolve; });
+  const gate = new Promise((resolve) => { releaseRead = resolve; });
+  const pal = createPal({ beforeFetch: async ({ url, operation }) => {
+    if (holdRead && !operation && url.endsWith("/assistant")) {
+      readStarted();
+      await gate;
+    }
+  } });
+  await new Promise(setImmediate);
+  holdRead = true;
+  const loading = vm.runInContext("request()", pal.context);
+  await started;
+  const saving = vm.runInContext('save("note", "New note", "Synthetic text")', pal.context);
+  await new Promise(setImmediate);
+  assert.equal(pal.requests.some((request) => request.operation?.action === "add"), false);
+  releaseRead();
+  await Promise.all([loading, saving]);
+  assert.equal(pal.elements.get("#assistant-items").children.length, 2);
+});
+
+test("a stale source response is rejected after switching away and back", async () => {
+  let releaseRead;
+  let readStarted;
+  let holdRead = false;
+  const started = new Promise((resolve) => { readStarted = resolve; });
+  const gate = new Promise((resolve) => { releaseRead = resolve; });
+  const pal = createPal({ beforeFetch: async ({ url, operation }) => {
+    if (holdRead && !operation && url.endsWith("/assistant")) {
+      readStarted();
+      await gate;
+    }
+  } });
+  await new Promise(setImmediate);
+  holdRead = true;
+  const stale = vm.runInContext("request()", pal.context);
+  const rejected = assert.rejects(stale, /account changed/);
+  await started;
+  pal.setAccount("another-account");
+  const switchingAway = vm.runInContext("refreshAccount()", pal.context);
+  pal.setAccount("account");
+  const switchingBack = vm.runInContext("refreshAccount()", pal.context);
+  releaseRead();
+  await Promise.all([rejected, switchingAway, switchingBack]);
+  assert.equal(pal.elements.get("#assistant-items").children.length, 1);
+});
+
+test("editing a note while it saves does not discard the newer draft", async () => {
+  let releaseSave;
+  let saveStarted;
+  const started = new Promise((resolve) => { saveStarted = resolve; });
+  const gate = new Promise((resolve) => { releaseSave = resolve; });
+  const pal = createPal({ beforeFetch: async ({ operation }) => {
+    if (operation?.action === "add") {
+      saveStarted();
+      await gate;
+    }
+  } });
+  await new Promise(setImmediate);
+  const note = pal.elements.get("#assistant-note");
+  note.value = "Original note";
+  const saving = pal.elements.get("#assistant-save-note").listeners.click();
+  await started;
+  note.value = "A newer draft";
+  releaseSave();
+  await saving;
+  assert.equal(note.value, "A newer draft");
+});
+
+test("editing a notebook draft while it saves keeps the new draft", async () => {
+  let releaseSave;
+  let saveStarted;
+  const started = new Promise((resolve) => { saveStarted = resolve; });
+  const gate = new Promise((resolve) => { releaseSave = resolve; });
+  const pal = createPal({ beforeFetch: async ({ operation }) => {
+    if (operation?.action === "add-entry") {
+      saveStarted();
+      await gate;
+    }
+  } });
+  await new Promise(setImmediate);
+  const title = pal.elements.get("#pal-entry-title");
+  const text = pal.elements.get("#pal-entry-text");
+  title.value = "Original title";
+  text.value = "Original text";
+  const saving = pal.elements.get("#pal-save-entry").listeners.click();
+  await started;
+  text.value = "A newer draft";
+  releaseSave();
+  await saving;
+  assert.equal(title.value, "Original title");
+  assert.equal(text.value, "A newer draft");
+});
+
+test("editing a notebook name while it is being created keeps the new draft", async () => {
+  let releaseSave;
+  let saveStarted;
+  const started = new Promise((resolve) => { saveStarted = resolve; });
+  const gate = new Promise((resolve) => { releaseSave = resolve; });
+  const pal = createPal({ beforeFetch: async ({ operation }) => {
+    if (operation?.action === "create-notebook") {
+      saveStarted();
+      await gate;
+    }
+  } });
+  await new Promise(setImmediate);
+  const name = pal.elements.get("#pal-notebook-name");
+  name.value = "Original notebook";
+  const saving = pal.elements.get("#pal-create-notebook").listeners.click();
+  await started;
+  name.value = "Next notebook";
+  releaseSave();
+  await saving;
+  assert.equal(name.value, "Next notebook");
+});
 
 test("notebook selection stays synchronized between Pal and Pal's Notes", async () => {
   const pal = createPal();
