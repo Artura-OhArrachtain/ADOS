@@ -1,8 +1,0 @@
-[build]
-  publish = "." # or your build output folder like "dist" or "public"
-  command = "npm run build" # adjust if you have a build step
-
-[[redirects]]
-  from = "/*"
-  to = "/index.html"
-  status = 200

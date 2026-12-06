@@ -6,9 +6,9 @@ ADOS is a free, ADHD-friendly task organizer and planner. It is a local-first we
 
 The Azure frontend is available at [ADOS on Azure](https://kind-pond-0d7c21c1e.6.azurestaticapps.net/). Select the ADOS emblem to open **Settings → Task sync** and sign in with the same account on each device. The Azure task API and client have been tested for two-way browser/Android sync and simultaneous task creation in two browser tabs. Concurrent conflicting edits can be recovered with **Keep both versions**. Older clients and previously queued operations do not have the new conflict-detection information.
 
-`infra/backend.bicep` provisions the Function App, Cosmos DB, managed identity, and monitoring; `infra/reminders.bicep` provisions the reminder Key Vault access. Browser background delivery remains unverified. The current app no longer depends on the Firebase SDK; the legacy Firebase site, backend, and data remain in place. Local browser storage is specific to its origin, so tasks stored only at a previous hosting address do not transfer automatically. Keep the old copy until its data can be transferred; the legacy calendar export does not include completed or undated tasks.
+`infra/backend.bicep` provisions the Function App, Cosmos DB, managed identity, and monitoring; `infra/reminders.bicep` provisions the reminder Key Vault access. Browser background delivery remains unverified. The legacy Firebase Hosting site has been disabled, its stored versions deleted, and its Firestore database removed. The default Hosting site record and Google Cloud project remain because the project also supports Google Calendar sign-in. Browser-local data is specific to its origin and does not transfer automatically.
 
-The Android app uses local notifications rather than Firebase Cloud Messaging. A background reminder was delivered on a test device; changes made on another device cannot update Android reminders until it synchronizes. Older installations may still have registrations in the retained legacy reminder service.
+The Android app uses local notifications. A background reminder was delivered on a test device; changes made on another device cannot update Android reminders until it synchronizes.
 
 The experimental AI helper, Pal, keeps source notes and extracted document text in your Azure account. Open Materials inside Pal to upload files and manage saved source notes and materials. The separate Pal's Notes tab lets you create multiple synced notebooks. In Notes and voice, Ask Pal, and Search the public web, select a notebook and use Save to notebook to keep a note or an answer with its source excerpts or links. Notebook selections stay synchronized across these sections. Save note separately keeps the text as a source note; saving to a notebook leaves the draft in place. Existing source materials remain separate. Remove a notebook's entries before deleting the notebook. Pal can search saved notebook entries alongside source materials. Transcription, OCR and answers from saved material run on-device after model downloads. Public search is separate: only the manually entered public question is sent to Groq and Exa, so do not enter private information there. Search links come from provider results and should be checked independently. Pal retrieves short extracts rather than maintaining a full generative conversation.
 
@@ -25,7 +25,7 @@ Uploads are limited to 10 MB, PDF documents to 20 pages, and OCR to English. Ima
 - Install the Android APK directly; tasks and preferences remain on the device.
 - Import and export calendar events with `.ics` files. Events with UIDs over 1,024 characters are skipped so imported tasks remain compatible with sync.
 - **Optionally connect Google Calendar**: dated ADOS tasks sync to the primary calendar, while Google-only events are shown read-only.
-- Browser Web Push uses an Azure-backed schedule but delivery is unverified. Android uses local notifications; existing legacy clients may still use Firebase.
+- Browser Web Push uses an Azure-backed schedule but delivery is unverified. Android uses local notifications.
 
 ## 🆕 New: SVG Optimizations
 
@@ -46,10 +46,6 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory www
 Open <http://127.0.0.1:8000>. A local web server is required for PWA service-worker features; opening `index.html` directly as a file will not enable them.
 
 For production hosting, serve the built files over HTTPS.
-
-### Firebase Hosting
-
-The existing Firebase Hosting configuration is retained for legacy clients. Do not deploy the Azure build over it without planning how to transfer browser-local tasks. The retained legacy `auth.js` and `firebase-config.js` are not used by the current build; rebuilding that legacy client requires its former Firebase dependencies. `ados.com` is parked for sale and should not be used unless you own it.
 
 ## Android app
 
@@ -78,8 +74,6 @@ The Azure browser app registers standard Web Push subscriptions and schedules af
 
 The development Android app schedules reminders locally after notification permission is granted; it may need exact-alarm permission for timely delivery.
 
-The legacy Firebase implementation and its setup are described in [Push notification setup](./PUSH_NOTIFICATIONS_SETUP.md); its integration smoke test does not validate the Azure reminder path.
-
 ## Google Calendar
 
 Google sign-in is optional and disabled until you configure an OAuth client ID. Follow [Google Calendar sign-in setup](./GOOGLE_CALENDAR_SETUP.md).
@@ -88,7 +82,7 @@ Google sign-in is optional and disabled until you configure an OAuth client ID. 
 
 ## Privacy and data
 
-Tasks and theme preferences are stored locally. The Azure client synchronizes signed-in tasks to Azure. If browser push notifications are enabled, incomplete task titles and due times are sent to Azure for scheduled delivery. Legacy clients may still send reminder schedules to Firebase. In-app reminders also appear while ADOS is open. If Google Calendar is connected, dated tasks are sent to the connected Google account; the short-lived access token stays in memory and is not saved.
+Tasks and theme preferences are stored locally. The Azure client synchronizes signed-in tasks to Azure. If browser push notifications are enabled, incomplete task titles and due times are sent to Azure for scheduled delivery. In-app reminders also appear while ADOS is open. If Google Calendar is connected, dated tasks are sent to the connected Google account; the short-lived access token stays in memory and is not saved.
 
 Rollover happens on the device while ADOS is open or when it is reopened, using the device's local date. Google Calendar and push reminder schedules update when the app can sync; they do not roll over independently while the app is closed.
 
