@@ -15,6 +15,10 @@
     <script src="google-calendar-config.js" defer></script>
     <script id="google-identity-services" src="https://accounts.google.com/gsi/client" async defer></script>
     <script src="native-google-auth.js" defer></script>
+    <script src="task-merge.js" defer></script>
+    <script src="calendar-ics.js" defer></script>
+    <script src="analytics.js" defer></script>
+    <script src="backup.js" defer></script>
     <script src="app.js" defer></script>
     <script src="auth.js" defer></script>
     <script src="azure-sync.js" defer></script>
@@ -109,6 +113,25 @@
             <span class="task-count" id="today-task-count">0 tasks</span>
           </div>
           <div class="task-list" id="today-task-list" aria-live="polite"></div>
+          <section class="google-connection-card analytics-card" aria-labelledby="insights-heading">
+            <p class="eyebrow">YOUR PROGRESS</p>
+            <h2 id="insights-heading">Insights</h2>
+            <p class="subheading">A gentle look at the last seven days, recorded on this device.</p>
+            <h3 class="settings-card-title">Task activity</h3>
+            <p class="calendar-help">Each task is counted once per day when checked off or moved forward after its due date. Checking it again on a different day counts again.</p>
+            <div class="analytics-summary">
+              <div><strong id="analytics-completed-total">0</strong><span>check-offs in 7 days</span></div>
+              <div><strong id="analytics-rolled-total">0</strong><span>rollovers in 7 days</span></div>
+            </div>
+            <div class="analytics-table-wrap">
+              <table class="analytics-table">
+                <thead><tr><th scope="col">Day</th><th scope="col">Checked off</th><th scope="col">Moved forward</th></tr></thead>
+                <tbody id="analytics-days"></tbody>
+              </table>
+            </div>
+            <p id="analytics-status" class="google-connection-status" role="status"></p>
+            <p class="calendar-help">Only activity recorded on this device since this feature was added is shown. Other devices, earlier activity and restored tasks aren't included. Records older than 90 days are removed when new activity is recorded. History is not included in JSON backups.</p>
+          </section>
         </section>
 
         <section class="page-section hidden" id="assistant-view">
@@ -127,16 +150,32 @@
             <h2 class="settings-card-title">Notes and voice</h2>
             <label for="assistant-note">Write or record a note</label>
             <textarea id="assistant-note" maxlength="40000" rows="4"></textarea>
+            <label for="assistant-voice-language">Spoken language</label>
+            <select id="assistant-voice-language">
+              <option value="en">English</option>
+              <option value="es">Spanish</option>
+              <option value="fr">French</option>
+              <option value="de">German</option>
+              <option value="it">Italian</option>
+              <option value="pt">Portuguese</option>
+              <option value="zh">Chinese</option>
+              <option value="ja">Japanese</option>
+              <option value="ar">Arabic</option>
+              <option value="hi">Hindi</option>
+              <option value="cy">Welsh</option>
+            </select>
             <div class="calendar-actions">
               <button class="calendar-action-button" id="assistant-record" type="button">Record voice note</button>
               <button class="calendar-action-button secondary" id="assistant-save-note" type="button">Save note</button>
             </div>
-            <p class="calendar-help">Recordings are transcribed on this device; only the text you save is synced.</p>
+            <p id="assistant-record-progress" class="calendar-help" role="timer"></p>
+            <p class="calendar-help">Record up to one minute. Transcription runs on this device; the multilingual model downloads about 80 MB the first time and may be slow. Accuracy varies by language; review the text. Only text you save is synced.</p>
             <label for="assistant-note-notebook-select">Notebook</label>
             <select id="assistant-note-notebook-select"></select>
             <button class="calendar-action-button secondary" id="assistant-save-note-notebook" type="button">Save to notebook</button>
             <p class="calendar-help">Save note keeps a separate source note; Save to notebook keeps a copy in Pal's Notes.</p>
           </section>
+
           <section class="google-connection-card assistant-card" aria-label="Ask about notes and materials">
             <h2 class="settings-card-title">Ask Pal</h2>
             <label for="assistant-question">Question about your notes and materials</label>
@@ -270,9 +309,15 @@
                   <option value="sunrise">Sunrise</option>
                   <option value="sky">Sky</option>
                   <option value="dark">Dark</option>
+                  <option value="custom">Custom</option>
                 </select>
                 <button class="install-button" id="install-button" type="button">Install app</button>
               </div>
+            </div>
+            <div id="custom-theme-controls" class="custom-theme-controls" hidden>
+              <label>Page background <input id="custom-page-color" type="color" value="#f8f4e9"></label>
+              <label>Button color <input id="custom-accent-color" type="color" value="#67319a"></label>
+              <p class="calendar-help">Button colors must provide enough contrast with white text. Colors stay on this device.</p>
             </div>
           </section>
           <section class="google-connection-card" aria-label="Calendar import and export">
@@ -284,6 +329,16 @@
               <button class="calendar-action-button secondary" id="calendar-export" type="button">Export unfinished tasks</button>
             </div>
             <p class="calendar-help">Works with Google Calendar and Samsung Calendar. Import or export .ics files manually; changes don’t sync automatically. Imports one-time event titles and dates; exports unfinished dated tasks.</p>
+          </section>
+          <section class="google-connection-card" aria-label="ADOS backup">
+            <p class="eyebrow">BACKUP</p>
+            <h2 class="settings-card-title">ADOS JSON backup</h2>
+            <div class="calendar-actions">
+              <button class="calendar-action-button" id="backup-export" type="button">Export JSON backup</button>
+              <button class="calendar-action-button secondary" id="backup-import-button" type="button">Import JSON backup</button>
+              <input class="sr-only" id="backup-import-file" type="file" accept=".json,application/json" tabindex="-1" aria-label="Choose ADOS backup">
+            </div>
+            <p class="calendar-help">Includes tasks, Pal notes, extracted materials and notebooks. Sign in first. JSON files are unencrypted; keep them private. Existing items with matching IDs are kept.</p>
           </section>
         </section>
 

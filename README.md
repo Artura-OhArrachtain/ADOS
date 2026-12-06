@@ -12,18 +12,20 @@ The Android app uses local notifications. A background reminder was delivered on
 
 The experimental AI helper, Pal, keeps source notes and extracted document text in your Azure account. Open Materials inside Pal to upload files and manage saved source notes and materials. The separate Pal's Notes tab lets you create multiple synced notebooks. In Notes and voice, Ask Pal, and Search the public web, select a notebook and use Save to notebook to keep a note or an answer with its source excerpts or links. Notebook selections stay synchronized across these sections. Save note separately keeps the text as a source note; saving to a notebook leaves the draft in place. Existing source materials remain separate. Remove a notebook's entries before deleting the notebook. Pal can search saved notebook entries alongside source materials. Transcription, OCR and answers from saved material run on-device after model downloads. Public search is separate: only the manually entered public question is sent to Groq and Exa, so do not enter private information there. Search links come from provider results and should be checked independently. Pal retrieves short extracts rather than maintaining a full generative conversation.
 
-Uploads are limited to 10 MB, PDF documents to 20 pages, and OCR to English. Images in Word documents are not scanned, and images on PDF pages that already contain text may be missed. Originals and recordings are not retained. Pal's Notes supports up to 30 notebooks and 100 total notebook entries; notes, materials and notebooks share a 900 KB account storage limit. The API reads `GROQ_API_KEY` from the `groq-ados` Azure Key Vault secret; Groq and Exa usage is subject to their current limits and pricing.
+Uploads are limited to 10 MB, PDF documents to 20 pages, and OCR to English. Images in Word documents are not scanned, and images on PDF pages that already contain text may be missed. Voice recordings are limited to one minute and transcribed locally with a multilingual Whisper base model (about 80 MB to download). Choose the spoken language; accuracy and speed vary and the result should be reviewed. Originals and recordings are not retained. Pal's Notes supports up to 30 notebooks and 100 total notebook entries; notes, materials and notebooks share a 900 KB account storage limit. The API reads `GROQ_API_KEY` from the `groq-ados` Azure Key Vault secret; Groq and Exa usage is subject to their current limits and pricing.
 
 ## Features
 
 - Capture tasks with dates, reminder times, and categories.
 - Organize work in Today, Planner, and All Tasks views.
 - Unfinished dated tasks move to the current day when their day has passed; completed and undated tasks stay put. Reminder times are retained.
-- Choose from four light themes or a dark theme inspired by Garden.
+- Choose from four light themes, a dark theme inspired by Garden, or custom background and button colors. Custom button colors must contrast with white text.
+- View seven-day completion and overdue-rollover activity in Insights at the bottom of Today. Counts reflect actions recorded on this device only, not imported or past activity; each task counts once per day per measure. Older than 90 days is pruned when new activity is recorded.
 - Get in-app reminders while ADOS is open.
 - Install the app on supported desktop and mobile browsers; the app shell is cached for offline use.
 - Install the Android APK directly; tasks and preferences remain on the device.
 - Import and export calendar events with `.ics` files. Events with UIDs over 1,024 characters are skipped so imported tasks remain compatible with sync.
+- Export and import a JSON backup of all tasks, saved Pal materials, notebooks, entries and sources from Settings. Sign in first. JSON backups are unencrypted and contain private data; store them securely. Original uploads and unsaved drafts are not included. Imports merge into the signed-in account and keep existing items with matching IDs.
 - **Optionally connect Google Calendar**: dated ADOS tasks sync to the primary calendar, while Google-only events are shown read-only.
 - Browser Web Push uses an Azure-backed schedule but delivery is unverified. Android uses local notifications.
 
@@ -86,13 +88,25 @@ Tasks and theme preferences are stored locally. The Azure client synchronizes si
 
 Rollover happens on the device while ADOS is open or when it is reopened, using the device's local date. Google Calendar and push reminder schedules update when the app can sync; they do not roll over independently while the app is closed.
 
+JSON restore validates the backup before merging. Pal content is merged on Azure first; tasks are then saved locally and queued for sync. If the second step fails, retry the same backup safely: matching IDs are kept.
+
+Insights history is stored locally per account (or guest), does not sync, and is not included in JSON backups. Moving a guest task to an account does not move its history. Rollover counts record the day this device moved a task forward, not every day it was overdue.
+
+Task changes are saved on the device and retried when sync can reconnect. Temporary network and server failures use a retry delay that grows from 5 to 60 seconds; reconnecting or returning to the app also triggers a retry. The app must be open, and an expired sign-in or a conflict requires your attention. Android requires signing in again after reopening the app. Pal changes are not queued offline.
+
 ## Contributing
 
-The web app is plain HTML, CSS, and JavaScript. Before submitting changes, check JavaScript syntax:
+The app uses HTML, CSS, JavaScript and gradually adopted TypeScript. Build and type-check the browser assets and run the tests with:
 
 ```sh
-node --check app.js
-node --check service-worker.js
+npm run build:web
+node --test scripts/*.test.mjs scripts/*.test.cjs azure-backend/test/*.test.js
 ```
+
+### CI and deployment
+
+GitHub Actions runs tests and builds a debug APK on pushes and pull requests. The APK is a temporary CI artifact, not a signed release. Azure deployment is a separate manually dispatched workflow; it does not deploy on push. Configure required reviewers and allowed branches on the GitHub `production` environment to enforce approval.
+
+For web deployment, add the Static Web Apps deployment token as the `AZURE_STATIC_WEB_APPS_API_TOKEN` environment secret. For backend deployment, configure an Azure federated identity for the repository's `production` environment with access to the existing Function App, then add `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID` environment secrets and `AZURE_RESOURCE_GROUP` and `AZURE_FUNCTION_APP` environment variables. Do not commit credentials. Select **web**, **backend**, or **both** when starting the workflow; **both** deploys the backend first. The workflow and cloud permissions require verification in the repository before relying on them.
 
 No license has been selected yet, so this repository currently has no license for reuse or redistribution.

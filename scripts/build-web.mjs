@@ -9,6 +9,9 @@ const webAssets = [
   "index.html",
   "styles.css",
   "app.js",
+  "task-merge.js",
+  "calendar-ics.js",
+  "analytics.js",
   "google-calendar-config.js",
   "GOOGLE_CALENDAR_SETUP.md",
   "manifest.webmanifest",
@@ -47,6 +50,17 @@ await Promise.all([
   copyFile(resolve(projectRoot, "node_modules/@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz"), resolve(outputDirectory, "assistant-runtime/ocr/eng.traineddata.gz")),
   copyFile(resolve(projectRoot, "node_modules/pdfjs-dist/build/pdf.worker.min.mjs"), resolve(outputDirectory, "assistant-runtime/pdf.worker.min.mjs"))
 ]);
+
+await build({
+  entryPoints: [resolve(projectRoot, "src/backup.ts")],
+  outfile: resolve(outputDirectory, "backup.js"),
+  bundle: true,
+  platform: "browser",
+  format: "iife",
+  globalName: "ADOSBackup",
+  target: "es2022",
+  minify: true
+});
 
 for (const entry of ["assistant", "assistant-worker"]) {
   await build({

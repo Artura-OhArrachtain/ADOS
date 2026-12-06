@@ -6,8 +6,15 @@ const { join } = require("node:path");
 const { randomUUID } = require("node:crypto");
 const test = require("node:test");
 const vm = require("node:vm");
+const { buildSync } = require("esbuild");
 
-const appSource = readFileSync(join(__dirname, "..", "app.js"), "utf8");
+const backupSource = buildSync({
+  entryPoints: [join(__dirname, "..", "src", "backup.ts")],
+  bundle: true, platform: "browser", format: "iife", globalName: "ADOSBackup", write: false
+}).outputFiles[0].text;
+const appSource = [backupSource, ...["task-merge.js", "calendar-ics.js", "analytics.js", "app.js"]
+  .map((file) => readFileSync(join(__dirname, "..", file), "utf8"))
+].join("\n");
 
 function createApp(initialTasks, initialTime = "2026-12-04T10:00:00", shared = null) {
   let now = new Date(initialTime).getTime();
@@ -21,13 +28,14 @@ function createApp(initialTasks, initialTime = "2026-12-04T10:00:00", shared = n
     constructor() {
       this.listeners = {};
       this.classList = { toggle() {}, add() {}, remove() {} };
-      this.style = {};
+      this.style = { setProperty(name, value) { this[name] = value; } };
       this.dataset = {};
       this.value = "";
       this.innerHTML = "";
     }
     addEventListener(type, handler) { (this.listeners[type] ||= []).push(handler); }
     append() {}
+    click() {}
     focus() {}
     reset() {}
   }
@@ -105,6 +113,47 @@ test("dark theme persists and existing themes remain selectable", () => {
   assert.equal(reloaded.storage.get("daylight.theme.v1"), "lavender");
 });
 
+test("custom colors persist, preserve preset themes and reject low-contrast buttons", () => {
+  const shared = sharedStorage([]);
+  const first = createApp([], undefined, shared);
+  vm.runInContext('applyTheme("custom")', first.context);
+  const page = first.document.querySelector("#custom-page-color");
+  const accent = first.document.querySelector("#custom-accent-color");
+  page.value = "#101820";
+  accent.value = "#303080";
+  page.listeners.change[0]();
+  const second = createApp([], undefined, shared);
+  assert.equal(second.document.body.dataset.theme, "custom");
+  assert.equal(second.document.body.dataset.customTone, "dark");
+  assert.equal(second.document.body.style["--custom-page"], "#101820");
+  accent.value = "#ffffff";
+  accent.listeners.change[0]();
+  assert.equal(accent.value, "#303080");
+  vm.runInContext('applyTheme("garden")', first.context);
+  assert.equal(first.document.body.dataset.theme, "garden");
+});
+
+test("local insights record check-offs and rollover once per task and day", async () => {
+  const shared = sharedStorage([task("late", "2026-12-03"), task("done", "")]);
+  const first = createApp([], undefined, shared);
+  await first.window.ADOSAccountStore.flush();
+  const checkbox = new first.Input();
+  checkbox.dataset = { action: "toggle", id: "done" };
+  checkbox.checked = true;
+  first.document.listeners.change[0]({ target: checkbox });
+  await first.window.ADOSAccountStore.flush();
+  checkbox.checked = false;
+  first.document.listeners.change[0]({ target: checkbox });
+  checkbox.checked = true;
+  first.document.listeners.change[0]({ target: checkbox });
+  await first.window.ADOSAccountStore.flush();
+  const day = JSON.parse(shared.storage.get("ados.analytics.v1.guest")).days["2026-12-04"];
+  assert.deepEqual(day.completed, ["done"]);
+  assert.deepEqual(day.rolled, ["late"]);
+  assert.match(first.document.querySelector("#analytics-days").innerHTML, /<td>1<\/td><td>1<\/td>/);
+  assert.equal(shared.storage.has("ados.analytics.v1.account"), false);
+});
+
 test("calendar import skips UIDs too long for task sync", () => {
   const app = createApp([]);
   const result = vm.runInContext(`importCalendarText([
@@ -116,6 +165,71 @@ test("calendar import skips UIDs too long for task sync", () => {
   assert.equal(result.imported, 1);
   assert.equal(result.skipped, 1);
   assert.equal(vm.runInContext("tasks.length", app.context), 1);
+});
+
+test("JSON restore merges tasks into the signed-in account without overwriting existing IDs", async () => {
+  const shared = sharedStorage([]);
+  const app = createApp([], undefined, shared);
+  const account = "account";
+  const original = task("existing", "", true);
+  const imported = task("new", "", false);
+  app.window.ADOSAzureSync = { accountId: () => account, accessToken: async () => "token" };
+  app.context.confirm = () => true;
+  app.context.fetch = async () => ({ ok: true, json: async () => ({ items: 1, notebooks: 0, entries: 0, skipped: 0 }) });
+  app.context.Event = Event;
+  app.context.record = { accountId: account, tasks: [original], journal: {} };
+  vm.runInContext("window.ADOSAccountStore.activate(record)", app.context);
+  const input = app.document.querySelector("#backup-import-file");
+  const backup = { format: "ados-backup", version: 1,
+    tasks: [{ ...original, title: "Do not replace" }, imported], pal: { items: [], notebooks: [] } };
+  input.files = [{ size: 100, text: async () => JSON.stringify(backup) }];
+  await input.listeners.change[0]();
+  const record = JSON.parse(shared.storage.get(`ados.sync.account.v1.${account}`));
+  assert.equal(record.tasks.length, 2);
+  assert.equal(record.tasks[0].title, original.title);
+  assert.equal(record.tasks[1].id, "new");
+});
+
+test("JSON export includes tasks and Pal data", async () => {
+  const shared = sharedStorage([]);
+  const app = createApp([], undefined, shared);
+  app.window.ADOSAzureSync = { accountId: () => "account", accessToken: async () => "token" };
+  app.context.record = { accountId: "account", tasks: [task("completed", "", true)], journal: {} };
+  vm.runInContext("window.ADOSAccountStore.activate(record)", app.context);
+  const pal = { items: [{ id: "synthetic" }], notebooks: [] };
+  app.context.fetch = async () => ({ ok: true, json: async () => pal });
+  let blob;
+  app.context.Blob = Blob;
+  app.context.TextEncoder = TextEncoder;
+  app.context.URL = { createObjectURL(value) { blob = value; return "blob:test"; }, revokeObjectURL() {} };
+  await app.document.querySelector("#backup-export").listeners.click[0]();
+  const backup = JSON.parse(await blob.text());
+  assert.deepEqual(backup.tasks, [task("completed", "", true)]);
+  assert.deepEqual(backup.pal, pal);
+});
+
+test("JSON restore does not write tasks after an invalid Pal response or account change", async () => {
+  for (const changeAccount of [false, true]) {
+    const shared = sharedStorage([]);
+    const app = createApp([], undefined, shared);
+    let account = "account";
+    app.window.ADOSAzureSync = { accountId: () => account, accessToken: async () => "token" };
+    app.context.confirm = () => true;
+    app.context.fetch = async () => {
+      if (changeAccount) {
+        account = "other";
+        app.window.dispatchEvent(new Event("ados:sync-auth-changed"));
+      }
+      return { ok: true, json: async () => changeAccount ? { items: 0, notebooks: 0, entries: 0, skipped: 0 } : {} };
+    };
+    app.context.record = { accountId: "account", tasks: [], journal: {} };
+    vm.runInContext("window.ADOSAccountStore.activate(record)", app.context);
+    const input = app.document.querySelector("#backup-import-file");
+    const backup = { format: "ados-backup", version: 1, tasks: [task("new", "")], pal: { items: [], notebooks: [] } };
+    input.files = [{ size: 100, text: async () => JSON.stringify(backup) }];
+    await input.listeners.change[0]();
+    assert.deepEqual(JSON.parse(shared.storage.get("ados.sync.account.v1.account")).tasks, []);
+  }
 });
 
 test("concurrent tabs merge independent edits without losing new tasks", async () => {

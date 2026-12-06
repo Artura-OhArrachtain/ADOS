@@ -124,3 +124,37 @@ test("concurrent notebook entries are retained after a write conflict", async ()
   ]);
   assert.deepEqual((await store.readNotebooks("one"))[0].entries.map((item) => item.title).sort(), ["First", "Second"]);
 });
+
+test("backup merge preserves timestamps, existing content and account isolation", async () => {
+  const store = createAssistantStore(container());
+  const thirdId = "33333333-3333-4333-8333-333333333333";
+  await store.apply("one", note);
+  await store.applyNotebook("one", { action: "create-notebook", id: firstId, title: "Existing" });
+  const backup = {
+    items: [{ id: firstId, kind: "note", title: "Do not replace", text: "Other", createdAt: "2020-01-01T00:00:00.000Z" },
+      { id: secondId, kind: "material", title: "Saved", text: "Text", createdAt: "2020-01-01T00:00:00.000Z" }],
+    notebooks: [{ id: firstId, title: "Do not rename", entries: [
+      { id: thirdId, title: "Entry", text: "Answer", sources: [{ title: "Source", text: "Excerpt" }],
+        createdAt: "2020-01-02T00:00:00.000Z" }
+    ] }]
+  };
+  assert.deepEqual(await store.mergeBackup("one", backup), { items: 1, notebooks: 0, entries: 1, skipped: 2 });
+  const restored = await store.readBackup("one");
+  assert.equal(restored.items[0].title, "Note");
+  assert.equal(restored.items[1].createdAt, "2020-01-01T00:00:00.000Z");
+  assert.equal(restored.notebooks[0].title, "Existing");
+  assert.equal(restored.notebooks[0].entries[0].createdAt, "2020-01-02T00:00:00.000Z");
+  assert.deepEqual(await store.readBackup("two"), { items: [], notebooks: [] });
+  assert.deepEqual(await store.mergeBackup("one", backup), { items: 0, notebooks: 0, entries: 0, skipped: 4 });
+});
+
+test("invalid Pal backups do not write partial data", async () => {
+  const store = createAssistantStore(container());
+  const backup = { items: [{ id: firstId, kind: "note", title: "Valid", text: "Text",
+    createdAt: "2020-01-01T00:00:00.000Z" }], notebooks: [
+    { id: secondId, title: "Book", entries: [{ id: firstId, title: "Bad", text: "Text",
+      sources: [{ title: "Unsafe", url: "javascript:alert(1)" }], createdAt: "2020-01-01T00:00:00.000Z" }] }
+  ] };
+  await assert.rejects(store.mergeBackup("one", backup), SyncError);
+  assert.deepEqual(await store.readBackup("one"), { items: [], notebooks: [] });
+});

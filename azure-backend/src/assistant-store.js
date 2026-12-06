@@ -82,6 +82,42 @@ function validateOperation(operation) {
   }
 }
 
+function validateBackup(backup) {
+  const invalid = () => { throw new SyncError(400, "Invalid Pal backup."); };
+  const objectWithKeys = (value, keys) => value && typeof value === "object" && !Array.isArray(value) &&
+    Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
+  const validTimestamp = (value) => typeof value === "string" &&
+    Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
+  if (!objectWithKeys(backup, ["items", "notebooks"]) ||
+      !Array.isArray(backup.items) || backup.items.length > MAX_ITEMS ||
+      !Array.isArray(backup.notebooks) || backup.notebooks.length > MAX_NOTEBOOKS) invalid();
+  const itemIds = new Set();
+  for (const item of backup.items) {
+    if (!objectWithKeys(item, ["id", "kind", "title", "text", "createdAt"]) ||
+        !validTimestamp(item.createdAt) || itemIds.has(item.id)) invalid();
+    validateOperation({ action: "add", id: item.id, kind: item.kind, title: item.title, text: item.text });
+    itemIds.add(item.id);
+  }
+  const notebookIds = new Set();
+  let totalEntries = 0;
+  for (const notebook of backup.notebooks) {
+    if (!objectWithKeys(notebook, ["id", "title", "entries"]) || notebookIds.has(notebook.id) ||
+        !Array.isArray(notebook.entries)) invalid();
+    validateNotebookOperation({ action: "create-notebook", id: notebook.id, title: notebook.title });
+    notebookIds.add(notebook.id);
+    const entryIds = new Set();
+    for (const entry of notebook.entries) {
+      if (!objectWithKeys(entry, ["id", "title", "text", "sources", "createdAt"]) ||
+          !validTimestamp(entry.createdAt) || entryIds.has(entry.id)) invalid();
+      validateNotebookOperation({ action: "add-entry", id: entry.id, notebookId: notebook.id,
+        title: entry.title, text: entry.text, sources: entry.sources });
+      entryIds.add(entry.id);
+      totalEntries += 1;
+    }
+  }
+  if (totalEntries > MAX_ENTRIES) invalid();
+}
+
 function createAssistantStore(container) {
   async function load(userId) {
     try {
@@ -100,6 +136,13 @@ function createAssistantStore(container) {
   async function readNotebooks(userId) {
     const state = await load(userId);
     return state?.notebooks || [];
+  }
+
+  async function readBackup(userId) {
+    const state = await load(userId);
+    const backup = { items: state?.items || [], notebooks: state?.notebooks || [] };
+    validateBackup(backup);
+    return backup;
   }
 
   async function update(userId, mutate) {
@@ -204,7 +247,35 @@ function createAssistantStore(container) {
     });
   }
 
-  return { read, apply, readNotebooks, applyNotebook };
+  async function mergeBackup(userId, backup) {
+    validateBackup(backup);
+    return update(userId, (items, notebooks) => {
+      const counts = { items: 0, notebooks: 0, entries: 0, skipped: 0 };
+      for (const item of backup.items) {
+        if (items.some((existing) => existing.id === item.id)) counts.skipped += 1;
+        else { items.push(structuredClone(item)); counts.items += 1; }
+      }
+      for (const saved of backup.notebooks) {
+        let notebook = notebooks.find((existing) => existing.id === saved.id);
+        if (!notebook) {
+          notebook = { id: saved.id, title: saved.title, entries: [] };
+          notebooks.push(notebook);
+          counts.notebooks += 1;
+        } else counts.skipped += 1;
+        for (const entry of saved.entries) {
+          if (notebook.entries.some((existing) => existing.id === entry.id)) counts.skipped += 1;
+          else { notebook.entries.push(structuredClone(entry)); counts.entries += 1; }
+        }
+      }
+      if (items.length > MAX_ITEMS || notebooks.length > MAX_NOTEBOOKS ||
+          notebooks.reduce((total, notebook) => total + notebook.entries.length, 0) > MAX_ENTRIES) {
+        throw new SyncError(413, "Pal backup exceeds your account's storage limits.");
+      }
+      return { changed: counts.items + counts.notebooks + counts.entries > 0, value: counts };
+    });
+  }
+
+  return { read, apply, readNotebooks, applyNotebook, readBackup, mergeBackup };
 }
 
 module.exports = { createAssistantStore };

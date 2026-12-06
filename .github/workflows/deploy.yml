@@ -1,0 +1,89 @@
+name: Deploy to Azure
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Deployment target
+        type: choice
+        required: true
+        options:
+          - web
+          - backend
+          - both
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            azure-backend/package-lock.json
+      - run: npm ci
+      - run: npm ci --prefix azure-backend
+      - run: node --test scripts/*.test.mjs scripts/*.test.cjs azure-backend/test/*.test.js
+      - run: npm run build:web
+
+  web:
+    needs: [validate, backend]
+    if: always() && needs.validate.result == 'success' && (needs.backend.result == 'success' || needs.backend.result == 'skipped') && (inputs.target == 'web' || inputs.target == 'both')
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - run: npm run build:web
+      - uses: Azure/static-web-apps-deploy@v1
+        with:
+          azure_static_web_apps_api_token: ${{ secrets.AZURE_STATIC_WEB_APPS_API_TOKEN }}
+          action: upload
+          app_location: www
+          api_location: ""
+          output_location: ""
+          skip_app_build: true
+          skip_api_build: true
+
+  backend:
+    needs: validate
+    if: inputs.target == 'backend' || inputs.target == 'both'
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: azure-backend/package-lock.json
+      - run: npm ci --omit=dev
+        working-directory: azure-backend
+      - run: zip -qr "$RUNNER_TEMP/ados-backend.zip" host.json package.json package-lock.json src node_modules
+        working-directory: azure-backend
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Deploy backend
+        env:
+          RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+          FUNCTION_APP: ${{ vars.AZURE_FUNCTION_APP }}
+        run: az functionapp deployment source config-zip --resource-group "$RESOURCE_GROUP" --name "$FUNCTION_APP" --src "$RUNNER_TEMP/ados-backend.zip" --build-remote false --timeout 600 --only-show-errors --output none

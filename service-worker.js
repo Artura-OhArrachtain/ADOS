@@ -1,9 +1,13 @@
-const CACHE_NAME = "daylight-shell-v37";
+const CACHE_NAME = "daylight-shell-v41";
 const APP_SHELL = [
   "./",
   "./index.html",
   "./styles.css",
   "./app.js",
+  "./task-merge.js",
+  "./calendar-ics.js",
+  "./analytics.js",
+  "./backup.js",
   "./assistant.js",
   "./assistant-worker.js",
   "./auth.js",

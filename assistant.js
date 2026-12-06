@@ -13,6 +13,8 @@ const answerElement = document.querySelector("#assistant-answer");
 const publicQuery = document.querySelector("#assistant-public-query");
 const publicAnswer = document.querySelector("#assistant-public-answer");
 const recordButton = document.querySelector("#assistant-record");
+const voiceLanguage = document.querySelector("#assistant-voice-language");
+const recordProgress = document.querySelector("#assistant-record-progress");
 const notebookName = document.querySelector("#pal-notebook-name");
 const notebookSelect = document.querySelector("#pal-notebook-select");
 const notebookSelects = [
@@ -36,6 +38,8 @@ let lastQuestion = "";
 let privateAnswer;
 let publicSearchAnswer;
 let recorder;
+let recordingBusy = false;
+let workerFailure;
 let requestId = 0;
 const pending = new Map();
 
@@ -46,7 +50,7 @@ function setStatus(message) {
 
 worker.addEventListener("message", (event) => {
   if (event.data.type === "progress") {
-    setStatus(event.data.message);
+    if (pending.has(event.data.id)) setStatus(event.data.message);
     return;
   }
   const request = pending.get(event.data.id);
@@ -56,7 +60,8 @@ worker.addEventListener("message", (event) => {
   else request.resolve(event.data);
 });
 worker.addEventListener("error", (event) => {
-  for (const request of pending.values()) request.reject(new Error("Local AI worker could not start."));
+  workerFailure = new Error("Local AI worker could not start. Reload the app and try again.");
+  for (const request of pending.values()) request.reject(workerFailure);
   pending.clear();
   console.error("Local AI worker failed.", event.message);
   setStatus("Local AI worker could not start. Reload the app and try again.");
@@ -64,9 +69,18 @@ worker.addEventListener("error", (event) => {
 
 function localAI(action, data) {
   return new Promise((resolve, reject) => {
+    if (workerFailure) {
+      reject(workerFailure);
+      return;
+    }
     const id = ++requestId;
     pending.set(id, { resolve, reject });
-    worker.postMessage({ id, action, ...data });
+    try {
+      worker.postMessage({ id, action, ...data });
+    } catch (error) {
+      pending.delete(id);
+      reject(error);
+    }
   });
 }
 
@@ -535,11 +549,16 @@ recordButton.addEventListener("click", async () => {
     recorder.stop();
     return;
   }
+  if (recordingBusy) return;
+  recordingBusy = true;
+  recordButton.disabled = true;
   try {
     if (!window.ADOSAzureSync?.accountId()) throw new Error("Sign in to task sync before recording.");
     const account = window.ADOSAzureSync.accountId();
+    const revision = accountRevision;
+    const language = voiceLanguage.value;
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    if (window.ADOSAzureSync.accountId() !== account) {
+    if (window.ADOSAzureSync.accountId() !== account || accountRevision !== revision) {
       stream.getTracks().forEach((track) => track.stop());
       throw new Error("The signed-in account changed.");
     }
@@ -551,32 +570,47 @@ recordButton.addEventListener("click", async () => {
       throw error;
     }
     const activeRecorder = recorder;
+    let recordTimer;
+    let recordError;
     activeRecorder.addEventListener("dataavailable", (event) => { if (event.data.size) chunks.push(event.data); });
+    activeRecorder.addEventListener("error", (event) => {
+      recordError = event.error || new Error("Recording failed.");
+    });
     activeRecorder.addEventListener("stop", async () => {
+      clearInterval(recordTimer);
       stream.getTracks().forEach((track) => track.stop());
       recordButton.textContent = "Record voice note";
+      recordButton.disabled = true;
+      recordProgress.textContent = "";
       try {
-        if (window.ADOSAzureSync.accountId() !== account) throw new Error("The signed-in account changed.");
+        if (recordError) throw recordError;
+        if (window.ADOSAzureSync.accountId() !== account || accountRevision !== revision) throw new Error("The signed-in account changed.");
         setStatus("Transcribing locally; the first model download may be large…");
         const audio = new AudioContext();
         try {
           const decoded = await audio.decodeAudioData(await new Blob(chunks).arrayBuffer());
-          const offline = new OfflineAudioContext(1, Math.ceil(decoded.duration * 16000), 16000);
+          const duration = Math.min(decoded.duration, 60);
+          const offline = new OfflineAudioContext(1, Math.ceil(duration * 16000), 16000);
           const source = offline.createBufferSource();
           source.buffer = decoded;
           source.connect(offline.destination);
-          source.start();
+          source.start(0, 0, duration);
           const samples = (await offline.startRendering()).getChannelData(0);
-          const result = await localAI("transcribe", { audio: samples });
-          if (window.ADOSAzureSync.accountId() !== account) throw new Error("The signed-in account changed.");
+          const result = await localAI("transcribe", { audio: samples, language });
+          if (window.ADOSAzureSync.accountId() !== account || accountRevision !== revision) throw new Error("The signed-in account changed.");
           noteInput.value = `${noteInput.value}${noteInput.value ? "\n" : ""}${result.text}`;
-          setStatus("Transcription ready. Review it before saving.");
+          setStatus(decoded.duration > 60
+            ? "The first minute was transcribed. Review it before saving."
+            : "Transcription ready. Review it before saving.");
         } finally {
           await audio.close();
         }
       } catch (error) {
         console.error("Could not transcribe voice note.", error);
         setStatus(error.message);
+      } finally {
+        recordingBusy = false;
+        recordButton.disabled = false;
       }
     }, { once: true });
     try {
@@ -586,11 +620,20 @@ recordButton.addEventListener("click", async () => {
       throw error;
     }
     recordButton.textContent = "Stop recording";
+    recordButton.disabled = false;
+    const started = Date.now();
+    recordProgress.textContent = "Recording: 0:00 / 1:00";
+    recordTimer = setInterval(() => {
+      const seconds = Math.min(60, Math.floor((Date.now() - started) / 1000));
+      recordProgress.textContent = `Recording: ${seconds === 60 ? "1:00" : `0:${String(seconds).padStart(2, "0")}`} / 1:00`;
+      if (seconds >= 60 && activeRecorder.state === "recording") activeRecorder.stop();
+    }, 1000);
     setStatus("Recording. Select Stop recording when finished.");
-    setTimeout(() => { if (activeRecorder.state === "recording") activeRecorder.stop(); }, 60_000);
   } catch (error) {
     console.error("Could not start recording.", error);
     setStatus(error.message || "Could not start recording.");
+    recordingBusy = false;
+    recordButton.disabled = false;
   }
 });
 
@@ -631,6 +674,7 @@ async function refreshAccount() {
 }
 
 window.addEventListener("ados:sync-auth-changed", () => void refreshAccount());
+window.addEventListener("ados:pal-backup-imported", () => void refreshAccount());
 document.querySelector('[data-view="assistant"]').addEventListener("click", () => void refreshAccount());
 document.querySelector('[data-view="pal-notes"]').addEventListener("click", () => void refreshAccount());
 const helperButton = document.querySelector("#pal-show-helper");

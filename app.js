@@ -4,10 +4,11 @@ const STORAGE_KEY = "daylight.tasks.v1";
 const ACTIVE_ACCOUNT_KEY = "ados.sync.active-account.v1";
 const ACCOUNT_STORAGE_PREFIX = "ados.sync.account.v1.";
 const THEME_STORAGE_KEY = "daylight.theme.v1";
+const CUSTOM_THEME_KEY = "ados.theme.custom.v1";
 const GOOGLE_ACCOUNT_KEY = "daylight.google.email.v1";
 const GOOGLE_DELETE_QUEUE_KEY = "daylight.google.delete-queue.v1";
 const GOOGLE_CALENDAR_SCOPE = "https://www.googleapis.com/auth/calendar.events.owned";
-const THEMES = ["garden", "lavender", "sunrise", "sky", "dark"];
+const THEMES = ["garden", "lavender", "sunrise", "sky", "dark", "custom"];
 let today = new Date();
 let todayKey = toDateKey(today);
 const remindedTasks = new Set();
@@ -15,6 +16,7 @@ let activeAccountId = localStorage.getItem(ACTIVE_ACCOUNT_KEY) || "";
 let tasks = loadTasks();
 let savedTaskView = structuredClone(tasks);
 const pendingTaskSaves = [];
+let pendingRollovers = [];
 let taskSavePromise = null;
 let warnedAboutTabSafety = false;
 let selectedDate = todayKey;
@@ -36,6 +38,9 @@ const taskTimeInput = document.querySelector("#task-time");
 const taskCategoryInput = document.querySelector("#task-category");
 const toastRegion = document.querySelector("#toast-region");
 const themeSelect = document.querySelector("#theme-select");
+const customThemeControls = document.querySelector("#custom-theme-controls");
+const customPageColor = document.querySelector("#custom-page-color");
+const customAccentColor = document.querySelector("#custom-accent-color");
 const installButton = document.querySelector("#install-button");
 const calendarImportInput = document.querySelector("#calendar-import-file");
 const calendarImportButton = document.querySelector("#calendar-import-button");
@@ -45,6 +50,8 @@ const googleSyncButton = document.querySelector("#google-sync");
 const googleDisconnectButton = document.querySelector("#google-disconnect");
 const googleConnectionStatus = document.querySelector("#google-connection-status");
 let installPrompt = null;
+let backupAccountRevision = 0;
+window.addEventListener("ados:sync-auth-changed", () => { backupAccountRevision += 1; });
 
 function toDateKey(date) {
   const year = date.getFullYear();
@@ -83,56 +90,6 @@ function readAccount(accountId) {
   return record;
 }
 
-function mergeTaskChanges(before, after, latest) {
-  const previous = new Map(before.map((task) => [task.id, task]));
-  const desired = new Map(after.map((task) => [task.id, task]));
-  const merged = new Map(latest.map((task) => [task.id, structuredClone(task)]));
-  let conflicts = 0;
-  const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-  const preserveCopy = (task) => {
-    const copy = structuredClone(task);
-    copy.id = crypto.randomUUID();
-    delete copy.googleEventId;
-    delete copy.googleAccountEmail;
-    merged.set(copy.id, copy);
-    conflicts += 1;
-  };
-  for (const [id, old] of previous) {
-    if (desired.has(id)) continue;
-    const remote = merged.get(id);
-    if (remote && !equal(remote, old)) conflicts += 1;
-    else merged.delete(id);
-  }
-  for (const [id, local] of desired) {
-    const old = previous.get(id);
-    const remote = merged.get(id);
-    if (!old) {
-      if (!remote) merged.set(id, structuredClone(local));
-      else if (!equal(remote, local)) preserveCopy(local);
-      continue;
-    }
-    if (equal(old, local)) continue;
-    if (!remote) {
-      preserveCopy(local);
-      continue;
-    }
-    const keys = new Set([...Object.keys(old), ...Object.keys(local)]);
-    const changed = [...keys].filter((key) => key !== "id" &&
-      (Object.hasOwn(old, key) !== Object.hasOwn(local, key) || !equal(old[key], local[key])));
-    if (changed.some((key) =>
-      (Object.hasOwn(old, key) !== Object.hasOwn(remote, key) || !equal(old[key], remote[key])) &&
-      (Object.hasOwn(local, key) !== Object.hasOwn(remote, key) || !equal(local[key], remote[key])))) {
-      preserveCopy(local);
-      continue;
-    }
-    for (const key of changed) {
-      if (Object.hasOwn(local, key)) remote[key] = structuredClone(local[key]);
-      else delete remote[key];
-    }
-  }
-  return { tasks: [...merged.values()], conflicts };
-}
-
 function withTaskLock(callback) {
   if (!navigator.locks) throw new Error("This browser cannot safely coordinate task changes between tabs.");
   return navigator.locks.request("ados-task-data", callback);
@@ -156,6 +113,7 @@ function drainTaskSaves() {
           } else {
             localStorage.setItem(STORAGE_KEY, JSON.stringify(result.tasks));
           }
+          saveAnalytics(save.accountId, save.analytics);
           if (save.deletedTask && !result.tasks.some((task) => task.id === save.deletedTask.id)) {
             queueGoogleDeletion(save.deletedTask);
           }
@@ -182,11 +140,24 @@ function drainTaskSaves() {
   return taskSavePromise;
 }
 
-function saveTasks({ deletedTask } = {}) {
+function saveAnalytics(accountId, events) {
+  try {
+    recordAnalytics(accountId, events);
+  } catch (error) {
+    console.error("Could not save local analytics.", error);
+    showToast("Analytics couldn’t be saved", "Your tasks were saved, but this activity may not appear in insights.");
+  }
+}
+
+function saveTasks({ deletedTask, completedTask } = {}) {
   rollOverTasks();
+  const analytics = pendingRollovers;
+  pendingRollovers = [];
+  if (completedTask) analytics.push({ type: "completed", id: completedTask, day: todayKey });
   if (!navigator.locks && !activeAccountId) {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(tasks));
+      saveAnalytics(activeAccountId, analytics);
       if (deletedTask) queueGoogleDeletion(deletedTask);
       savedTaskView = structuredClone(tasks);
       window.dispatchEvent(new Event("ados:tasks-changed"));
@@ -204,6 +175,7 @@ function saveTasks({ deletedTask } = {}) {
     accountId: activeAccountId,
     before: savedTaskView,
     after: structuredClone(tasks),
+    analytics,
     deletedTask: deletedTask && structuredClone(deletedTask)
   });
   savedTaskView = structuredClone(tasks);
@@ -246,6 +218,10 @@ window.ADOSAccountStore = Object.freeze({
 });
 
 window.addEventListener("storage", (event) => {
+  if (event.key === analyticsKey(activeAccountId)) {
+    renderAnalytics();
+    return;
+  }
   const key = activeAccountId ? `${ACCOUNT_STORAGE_PREFIX}${activeAccountId}` : STORAGE_KEY;
   if (event.key !== key || pendingTaskSaves.length) return;
   try {
@@ -269,6 +245,7 @@ function rollOverTasks() {
   let changed = false;
   for (const task of tasks) {
     if (!task.completed && /^\d{4}-\d{2}-\d{2}$/.test(task.date) && task.date < todayKey) {
+      pendingRollovers.push({ type: "rolled", id: task.id, day: todayKey });
       task.date = todayKey;
       remindedTasks.delete(task.id);
       changed = true;
@@ -350,10 +327,44 @@ function loadTheme() {
   }
 }
 
+function colorLuminance(color) {
+  const channels = color.match(/[0-9a-f]{2}/gi).map((part) => parseInt(part, 16) / 255);
+  const linear = channels.map((value) => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
+  return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
+}
+
+function loadCustomTheme() {
+  try {
+    const raw = localStorage.getItem(CUSTOM_THEME_KEY);
+    if (!raw) return { page: "#f8f4e9", accent: "#67319a" };
+    const colors = JSON.parse(raw);
+    if (!colors || !/^#[0-9a-f]{6}$/i.test(colors.page) || !/^#[0-9a-f]{6}$/i.test(colors.accent) ||
+        1.05 / (colorLuminance(colors.accent) + 0.05) < 4.5) throw new Error("Invalid custom colors.");
+    return colors;
+  } catch (error) {
+    console.error("Could not load custom colors.", error);
+    showToast("Custom colors couldn’t be loaded", "The default custom colors are shown.");
+    return { page: "#f8f4e9", accent: "#67319a" };
+  }
+}
+
+function applyCustomColors(colors) {
+  const dark = colorLuminance(colors.page) < 0.179;
+  customPageColor.value = colors.page;
+  customAccentColor.value = colors.accent;
+  document.body.dataset.customTone = dark ? "dark" : "light";
+  document.body.style.setProperty("--custom-page", colors.page);
+  document.body.style.setProperty("--custom-accent", colors.accent);
+  document.body.style.setProperty("--custom-ink", dark ? "#ffffff" : "#000000");
+}
+
 function applyTheme(theme) {
   const selectedTheme = THEMES.includes(theme) ? theme : "garden";
+  const customColors = selectedTheme === "custom" ? loadCustomTheme() : null;
+  if (customColors) applyCustomColors(customColors);
   document.body.dataset.theme = selectedTheme;
   themeSelect.value = selectedTheme;
+  customThemeControls.hidden = selectedTheme !== "custom";
   const themeColors = {
     garden: "#f8f4e9",
     lavender: "#f6f1fc",
@@ -361,7 +372,7 @@ function applyTheme(theme) {
     sky: "#edf7fb",
     dark: "#18131e"
   };
-  document.querySelector('meta[name="theme-color"]').content = themeColors[selectedTheme];
+  document.querySelector('meta[name="theme-color"]').content = customColors ? customColors.page : themeColors[selectedTheme];
   try {
     localStorage.setItem(THEME_STORAGE_KEY, selectedTheme);
   } catch (error) {
@@ -474,6 +485,7 @@ function render() {
   document.querySelector("#all-task-count").textContent = `${openTasks.length} ${openTasks.length === 1 ? "task" : "tasks"}`;
   renderList(document.querySelector("#all-task-list"), openTasks, "Your list is clear.", "Add a task above in Today when something comes to mind.", true);
   renderList(document.querySelector("#completed-task-list"), sortTasks(completedTasks).reverse(), "Nothing checked off just yet.", "That’s okay—start wherever you are.", true);
+  renderAnalytics();
 }
 
 function renderCalendar() {
@@ -506,162 +518,6 @@ function renderCalendar() {
 function formatTime(time) {
   const [hour, minute] = time.split(":").map(Number);
   return new Date(2000, 0, 1, hour, minute).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
-}
-
-function parseIcsEvents(text) {
-  const unfoldedLines = text
-    .replace(/^\uFEFF/, "")
-    .replace(/\r\n/g, "\n")
-    .replace(/\r/g, "\n")
-    .replace(/\n[ \t]/g, "");
-  const events = [];
-  let event = null;
-
-  for (const line of unfoldedLines.split("\n")) {
-    if (!event) {
-      if (line.trim().toUpperCase() === "BEGIN:VEVENT") event = [];
-      continue;
-    }
-    if (line.trim().toUpperCase() === "END:VEVENT") {
-      events.push(event);
-      event = null;
-      continue;
-    }
-
-    const separator = line.indexOf(":");
-    if (separator <= 0) continue;
-    const [propertyName, ...parameterParts] = line.slice(0, separator).split(";");
-    const parameters = {};
-    for (const parameter of parameterParts) {
-      const equals = parameter.indexOf("=");
-      if (equals > 0) {
-        parameters[parameter.slice(0, equals).toUpperCase()] = parameter.slice(equals + 1).replace(/^"|"$/g, "");
-      }
-    }
-    event.push({
-      name: propertyName.toUpperCase(),
-      parameters,
-      value: line.slice(separator + 1)
-    });
-  }
-  return events;
-}
-
-function getIcsProperty(event, name) {
-  return event.find((property) => property.name === name);
-}
-
-function unescapeIcsText(value) {
-  return value
-    .replace(/\\[nN]/g, "\n")
-    .replace(/\\([,;\\])/g, "$1");
-}
-
-function validateDateParts(year, month, day, hour = 0, minute = 0, second = 0) {
-  const date = new Date(Date.UTC(year, month - 1, day, hour, minute, second));
-  if (
-    date.getUTCFullYear() !== year ||
-    date.getUTCMonth() !== month - 1 ||
-    date.getUTCDate() !== day ||
-    date.getUTCHours() !== hour ||
-    date.getUTCMinutes() !== minute ||
-    date.getUTCSeconds() !== second
-  ) {
-    throw new Error("The calendar event contains an invalid date or time.");
-  }
-}
-
-function zonedDateTimeToUtc(parts, timeZone) {
-  const expected = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second);
-  const formatter = new Intl.DateTimeFormat("en-US", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hourCycle: "h23"
-  });
-  let timestamp = expected;
-
-  for (let attempt = 0; attempt < 4; attempt += 1) {
-    const formatted = Object.fromEntries(
-      formatter.formatToParts(new Date(timestamp))
-        .filter((part) => part.type !== "literal")
-        .map((part) => [part.type, Number(part.value)])
-    );
-    const represented = Date.UTC(
-      formatted.year,
-      formatted.month - 1,
-      formatted.day,
-      formatted.hour,
-      formatted.minute,
-      formatted.second
-    );
-    const difference = expected - represented;
-    if (difference === 0) break;
-    timestamp += difference;
-  }
-
-  const instant = new Date(timestamp);
-  const localParts = Object.fromEntries(
-    formatter.formatToParts(instant)
-      .filter((part) => part.type !== "literal")
-      .map((part) => [part.type, Number(part.value)])
-  );
-  if (
-    localParts.year !== parts.year ||
-    localParts.month !== parts.month ||
-    localParts.day !== parts.day ||
-    localParts.hour !== parts.hour ||
-    localParts.minute !== parts.minute
-  ) {
-    throw new Error("The event time does not exist in its stated time zone.");
-  }
-  return instant;
-}
-
-function parseIcsStart(property) {
-  const value = property.value.trim();
-  const dateMatch = /^(\d{4})(\d{2})(\d{2})$/.exec(value);
-  if (dateMatch) {
-    const [, yearText, monthText, dayText] = dateMatch;
-    const year = Number(yearText);
-    const month = Number(monthText);
-    const day = Number(dayText);
-    validateDateParts(year, month, day);
-    return { date: `${yearText}-${monthText}-${dayText}`, time: "" };
-  }
-
-  const timeMatch = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})?(Z)?$/.exec(value);
-  if (!timeMatch) throw new Error("The event has an unsupported start date.");
-
-  const [, yearText, monthText, dayText, hourText, minuteText, secondText, isUtc] = timeMatch;
-  const parts = {
-    year: Number(yearText),
-    month: Number(monthText),
-    day: Number(dayText),
-    hour: Number(hourText),
-    minute: Number(minuteText),
-    second: Number(secondText || "0")
-  };
-  validateDateParts(parts.year, parts.month, parts.day, parts.hour, parts.minute, parts.second);
-
-  let instant;
-  const timeZone = property.parameters.TZID;
-  if (isUtc) {
-    instant = new Date(Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second));
-  } else if (timeZone) {
-    instant = zonedDateTimeToUtc(parts, timeZone);
-  } else {
-    instant = new Date(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second);
-  }
-
-  return {
-    date: toDateKey(instant),
-    time: `${String(instant.getHours()).padStart(2, "0")}:${String(instant.getMinutes()).padStart(2, "0")}`
-  };
 }
 
 function importCalendarText(text) {
@@ -731,43 +587,6 @@ function importCalendarText(text) {
   }
 
   return { eventCount: events.length, imported, duplicates, skipped };
-}
-
-function escapeIcsText(value) {
-  return value
-    .replace(/\\/g, "\\\\")
-    .replace(/\n/g, "\\n")
-    .replace(/;/g, "\\;")
-    .replace(/,/g, "\\,");
-}
-
-function foldIcsLine(line) {
-  const encoder = new TextEncoder();
-  const folded = [];
-  let current = "";
-  let byteLength = 0;
-
-  for (const character of line) {
-    const characterLength = encoder.encode(character).length;
-    if (byteLength + characterLength > 75 && current) {
-      folded.push(current);
-      current = ` ${character}`;
-      byteLength = 1 + characterLength;
-    } else {
-      current += character;
-      byteLength += characterLength;
-    }
-  }
-  folded.push(current);
-  return folded.join("\r\n");
-}
-
-function formatIcsDate(date) {
-  return `${date.getFullYear()}${String(date.getMonth() + 1).padStart(2, "0")}${String(date.getDate()).padStart(2, "0")}`;
-}
-
-function formatIcsUtc(date) {
-  return `${date.getUTCFullYear()}${String(date.getUTCMonth() + 1).padStart(2, "0")}${String(date.getUTCDate()).padStart(2, "0")}T${String(date.getUTCHours()).padStart(2, "0")}${String(date.getUTCMinutes()).padStart(2, "0")}${String(date.getUTCSeconds()).padStart(2, "0")}Z`;
 }
 
 function createCalendarFile() {
@@ -1371,6 +1190,25 @@ taskForm.addEventListener("submit", (event) => {
 });
 
 themeSelect.addEventListener("change", () => applyTheme(themeSelect.value));
+for (const input of [customPageColor, customAccentColor]) {
+  input.addEventListener("change", () => {
+    const colors = { page: customPageColor.value, accent: customAccentColor.value };
+    if (1.05 / (colorLuminance(colors.accent) + 0.05) < 4.5) {
+      showToast("Choose a darker button color", "White button text needs more contrast.");
+      applyCustomColors(loadCustomTheme());
+      return;
+    }
+    try {
+      localStorage.setItem(CUSTOM_THEME_KEY, JSON.stringify(colors));
+      applyCustomColors(colors);
+      document.querySelector('meta[name="theme-color"]').content = colors.page;
+    } catch (error) {
+      console.error("Could not save custom colors.", error);
+      showToast("Custom colors couldn’t be saved", "Check your browser’s storage settings and try again.");
+      applyCustomColors(loadCustomTheme());
+    }
+  });
+}
 
 calendarImportButton.addEventListener("click", () => calendarImportInput.click());
 
@@ -1412,6 +1250,105 @@ calendarImportInput.addEventListener("change", async () => {
 });
 
 calendarExportButton.addEventListener("click", createCalendarFile);
+
+function currentBackupAccount() {
+  const account = window.ADOSAzureSync?.accountId();
+  if (!account || window.ADOSAccountStore.activeAccountId() !== account) {
+    throw new Error("Sign in to task sync before importing or exporting an ADOS backup.");
+  }
+  return account;
+}
+
+function checkBackupAccount(account, revision) {
+  if (currentBackupAccount() !== account || backupAccountRevision !== revision) {
+    throw new Error("The signed-in account changed during the backup.");
+  }
+}
+
+async function palBackupRequest(account, revision, backup) {
+  checkBackupAccount(account, revision);
+  const token = await window.ADOSAzureSync.accessToken();
+  checkBackupAccount(account, revision);
+  const response = await fetch("https://adosapikwm7bygfcajwe.azurewebsites.net/api/assistant/backup", {
+    method: backup ? "POST" : "GET",
+    headers: backup
+      ? { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }
+      : { Authorization: `Bearer ${token}` },
+    body: backup ? JSON.stringify(backup) : undefined,
+    cache: "no-store"
+  });
+  const body = await response.json();
+  checkBackupAccount(account, revision);
+  if (!response.ok) throw new Error(body.error || `Pal backup failed (HTTP ${response.status}).`);
+  return body;
+}
+
+document.querySelector("#backup-export").addEventListener("click", async () => {
+  try {
+    const account = currentBackupAccount();
+    const revision = backupAccountRevision;
+    await window.ADOSAccountStore.flush();
+    checkBackupAccount(account, revision);
+    const taskSnapshot = window.ADOSAccountStore.localTasks();
+    const pal = await palBackupRequest(account, revision);
+    const text = JSON.stringify({ format: "ados-backup", version: 1, tasks: taskSnapshot, pal }, null, 2);
+    ADOSBackup.parseBackup(text);
+    if (new TextEncoder().encode(text).length > 5_000_000) throw new Error("The backup is too large to import.");
+    const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+    const download = document.createElement("a");
+    download.href = url;
+    download.download = `ados-backup-${todayKey}.json`;
+    download.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast("Backup ready", "The JSON file contains private data; store it securely.");
+  } catch (error) {
+    console.error("Could not export ADOS backup.", error);
+    showToast("Backup failed", error.message);
+  }
+});
+
+const backupImportInput = document.querySelector("#backup-import-file");
+document.querySelector("#backup-import-button").addEventListener("click", () => backupImportInput.click());
+backupImportInput.addEventListener("change", async () => {
+  const file = backupImportInput.files?.[0];
+  if (!file) return;
+  let palImportStarted = false;
+  try {
+    const account = currentBackupAccount();
+    const revision = backupAccountRevision;
+    if (!navigator.locks) throw new Error("This browser cannot safely import a backup across tabs.");
+    if (file.size > 5_000_000) throw new Error("The backup is too large to import.");
+    const backup = ADOSBackup.parseBackup(await file.text());
+    checkBackupAccount(account, revision);
+    if (!confirm("Import this backup into the currently signed-in account? Existing items with matching IDs will be kept.")) return;
+    await window.ADOSAccountStore.flush();
+    checkBackupAccount(account, revision);
+    palImportStarted = true;
+    const palResult = await palBackupRequest(account, revision, backup.pal);
+    if (!palResult || !["items", "notebooks", "entries", "skipped"]
+      .every((key) => Number.isSafeInteger(palResult[key]) && palResult[key] >= 0)) {
+      throw new Error("Pal backup returned an invalid response.");
+    }
+    await window.ADOSAccountStore.flush();
+    const taskResult = await window.ADOSAccountStore.withLock(() => {
+      checkBackupAccount(account, revision);
+      const record = window.ADOSAccountStore.read(account);
+      if (!record) throw new Error("The signed-in account's tasks are unavailable.");
+      const result = ADOSBackup.mergeTasks(record.tasks, backup.tasks);
+      record.tasks = result.tasks;
+      window.ADOSAccountStore.write(record, true);
+      return result;
+    });
+    scheduleGoogleSync();
+    showToast("Backup imported", `${taskResult.imported} tasks, ${palResult.items} materials, ${palResult.notebooks} notebooks and ${palResult.entries} notes imported. Existing IDs were kept.`);
+  } catch (error) {
+    console.error("Could not import ADOS backup.", error);
+    showToast("Backup import failed", `${error.message}${palImportStarted ? " Pal content may already have been imported; retrying keeps existing items." : ""}`);
+  } finally {
+    if (palImportStarted) window.dispatchEvent(new Event("ados:pal-backup-imported"));
+    backupImportInput.value = "";
+  }
+});
 
 window.addEventListener("beforeinstallprompt", (event) => {
   event.preventDefault();
@@ -1507,7 +1444,7 @@ document.addEventListener("change", (event) => {
   if (!task) return;
   refreshDay();
   task.completed = target.checked;
-  saveTasks();
+  saveTasks({ completedTask: target.checked ? task.id : undefined });
   render();
   scheduleGoogleSync();
 });

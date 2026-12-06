@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
 import { applyPending, captureChanges, mergeInitialTasks, recoverConflicts, TaskConflictError } from "../sync-journal.mjs";
+import taskState from "../azure-backend/src/task-state.js";
 
 const source = (await readFile(new URL("../azure-sync.js", import.meta.url), "utf8"))
   .replace(/^import .*;\n/gm, "");
@@ -10,7 +11,8 @@ const accountId = "11111111-1111-4111-8111-111111111111";
 const deviceId = "22222222-2222-4222-8222-222222222222";
 const task = { id: "a", title: "task", date: "", time: "", category: "Personal", completed: false, createdAt: 1 };
 
-function createClient({ response, oauthResult, initialRecord } = {}) {
+function createClient({ response, oauthResult, initialRecord, timers = { setTimeout, clearTimeout }, native = true,
+  cachedWebAccount = null, fetchImpl } = {}) {
   const elements = new Map();
   const writes = [];
   let record = initialRecord || {
@@ -35,20 +37,138 @@ function createClient({ response, oauthResult, initialRecord } = {}) {
     addEventListener() {}
   };
   const context = vm.createContext({
-    Capacitor: { isNativePlatform: () => true },
+    Capacitor: { isNativePlatform: () => native },
     GenericOAuth2: { authenticate: async () => oauthResult },
     InteractionRequiredAuthError: class extends Error {},
-    PublicClientApplication: class {},
+    PublicClientApplication: class {
+      async initialize() {}
+      async handleRedirectPromise() { return null; }
+      getAllAccounts() { return cachedWebAccount ? [cachedWebAccount] : []; }
+      async acquireTokenSilent() { return { accessToken: "token" }; }
+    },
     applyPending, captureChanges, mergeInitialTasks, recoverConflicts, TaskConflictError,
-    document, window: { ADOSAccountStore: store, addEventListener() {}, dispatchEvent() {}, setInterval() {} },
+    document, window: { ADOSAccountStore: store, location: { origin: "https://example.test" }, addEventListener() {}, dispatchEvent() {}, setInterval() {} },
     navigator: { locks: { request: async (_name, callback) => callback() } },
-    fetch: async () => ({ ok: true, json: async () => response }),
+    fetch: fetchImpl || (async () => ({ ok: true, json: async () => response })),
     crypto: { randomUUID: () => deviceId },
-    structuredClone, TextEncoder, Date, Event, console, setTimeout, clearTimeout
+    structuredClone, TextEncoder, Date, Event, TypeError, console,
+    setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout
   });
   vm.runInContext(source, context);
   return { context, elements, writes, record: () => structuredClone(record) };
 }
+
+function fakeTimers() {
+  let nextId = 0;
+  const pending = new Map();
+  return {
+    pending,
+    setTimeout(fn, delay) { const id = ++nextId; pending.set(id, { fn, delay }); return id; },
+    clearTimeout(id) { pending.delete(id); },
+    async runNext() {
+      const [id, timer] = pending.entries().next().value;
+      pending.delete(id);
+      timer.fn();
+      await new Promise(setImmediate);
+    }
+  };
+}
+
+test("retries a lost acknowledgement without duplicating offline task edits", async () => {
+  const local = { ...task, title: "offline edit" };
+  const client = createClient({
+    initialRecord: { accountId, tasks: [local], journal: { deviceId, sequence: 0, operations: [], snapshot: [task] } }
+  });
+  let server = { tasks: [task] };
+  let requests = 0;
+  client.context.fetch = async (_url, options) => {
+    const body = JSON.parse(options.body);
+    server = taskState.applyOperations(server, body.deviceId, body.operations);
+    if (++requests === 1) throw new TypeError("Connection lost after server accepted the request");
+    return { ok: true, status: 200, json: async () => ({
+      tasks: server.tasks, sequence: server.sequences[deviceId], conflicts: server.conflicts
+    }) };
+  };
+  vm.runInContext(`accountId = "${accountId}"; nativeToken = "token"; nativeTokenExpires = Date.now() + 60000`, client.context);
+  await assert.rejects(vm.runInContext("synchronize()", client.context), /could not be reached/);
+  assert.equal(client.record().journal.operations.length, 1);
+  await vm.runInContext("synchronize()", client.context);
+  assert.equal(requests, 2);
+  assert.equal(client.record().journal.operations.length, 0);
+  assert.equal(server.tasks.length, 1);
+  assert.equal(server.tasks[0].title, "offline edit");
+});
+
+test("reconnects after a temporary offline startup and retries with backoff", async () => {
+  const timers = fakeTimers();
+  const client = createClient({ timers });
+  let calls = 0;
+  client.context.fetch = async () => {
+    if (++calls < 3) throw new TypeError("offline");
+    return { ok: true, status: 200, json: async () => ({ accountId, tasks: [task] }) };
+  };
+  vm.runInContext('nativeToken = "token"; nativeTokenExpires = Date.now() + 60000; scheduleSync(0)', client.context);
+  await timers.runNext();
+  assert.equal([...timers.pending.values()][0].delay, 5000);
+  assert.match(client.elements.get("#sync-status").textContent, /Retrying automatically/);
+  await timers.runNext();
+  assert.equal([...timers.pending.values()][0].delay, 10000);
+  await timers.runNext();
+  assert.equal(vm.runInContext("accountId", client.context), accountId);
+  assert.equal(calls, 3);
+});
+
+test("restores a cached browser account after starting offline", async () => {
+  const timers = fakeTimers();
+  let calls = 0;
+  const client = createClient({
+    native: false, cachedWebAccount: { homeAccountId: "test" }, timers,
+    fetchImpl: async () => {
+      if (++calls === 1) throw new TypeError("offline");
+      return { ok: true, status: 200, json: async () => ({ accountId, tasks: [task] }) };
+    }
+  });
+  await new Promise(setImmediate);
+  assert.equal(vm.runInContext("accountId", client.context), "");
+  assert.equal([...timers.pending.values()][0].delay, 5000);
+  await timers.runNext();
+  assert.equal(vm.runInContext("accountId", client.context), accountId);
+  assert.equal(client.record().tasks[0].title, task.title);
+});
+
+test("signing out during reconnect cannot reactivate the old account", async () => {
+  const timers = fakeTimers();
+  const client = createClient({ timers });
+  let resolveFetch;
+  client.context.fetch = () => new Promise((resolve) => { resolveFetch = resolve; });
+  vm.runInContext('nativeToken = "token"; nativeTokenExpires = Date.now() + 60000; scheduleSync(0)', client.context);
+  await timers.runNext();
+  await vm.runInContext("signOut()", client.context);
+  resolveFetch({ ok: true, status: 200, json: async () => ({ accountId, tasks: [task] }) });
+  await new Promise(setImmediate);
+  assert.equal(vm.runInContext("accountId", client.context), "");
+  assert.equal(timers.pending.size, 0);
+});
+
+test("temporary server failures are retried without parsing an error page", async () => {
+  const client = createClient();
+  client.context.fetch = async () => ({ ok: false, status: 503, json: async () => { throw new SyntaxError("HTML"); } });
+  await assert.rejects(vm.runInContext('apiRequest("token")', client.context), /temporarily unavailable/);
+  client.context.fetch = async () => ({ ok: true, status: 200, json: async () => { throw new TypeError("stream interrupted"); } });
+  await assert.rejects(vm.runInContext('apiRequest("token")', client.context), /response was interrupted/);
+});
+
+test("offline web token renewal is retryable while other auth errors remain visible", async () => {
+  const webClient = createClient({ native: false });
+  await new Promise(setImmediate);
+  vm.runInContext(`
+    msal = { acquireTokenSilent: async () => { throw { errorCode: "no_network_connectivity" }; } };
+    webAccount = {};
+  `, webClient.context);
+  await assert.rejects(vm.runInContext("accessToken()", webClient.context), /sign-in server could not be reached/);
+  vm.runInContext('msal.acquireTokenSilent = async () => { throw new Error("invalid configuration"); }', webClient.context);
+  await assert.rejects(vm.runInContext("accessToken()", webClient.context), /invalid configuration/);
+});
 
 test("unchanged sync results do not notify task listeners", async () => {
   const client = createClient({ response: { accountId, tasks: [task] } });

@@ -24,8 +24,11 @@ let accountId = "";
 let generation = 0;
 let syncTimer;
 let conflict = false;
+let reconnectPromise;
+let retryDelay = 5_000;
 
 class ReauthenticationRequired extends Error {}
+class RetryableSyncError extends Error {}
 
 function setStatus(message) {
   statusElement.textContent = message;
@@ -47,20 +50,38 @@ async function accessToken() {
     return result.accessToken;
   } catch (error) {
     if (error instanceof InteractionRequiredAuthError) throw new ReauthenticationRequired("Your session needs attention. Sign in again to sync.");
+    if (error?.errorCode === "network_error" || error?.errorCode === "no_network_connectivity") {
+      throw new RetryableSyncError("The task sync sign-in server could not be reached.", { cause: error });
+    }
     throw error;
   }
 }
 
 async function apiRequest(token, body) {
-  const response = await fetch(API_URL, {
-    method: body ? "POST" : "GET",
-    headers: body
-      ? { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }
-      : { Authorization: `Bearer ${token}` },
-    body: body ? JSON.stringify(body) : undefined,
-    cache: "no-store"
-  });
-  const payload = await response.json();
+  let response;
+  try {
+    response = await fetch(API_URL, {
+      method: body ? "POST" : "GET",
+      headers: body
+        ? { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }
+        : { Authorization: `Bearer ${token}` },
+      body: body ? JSON.stringify(body) : undefined,
+      cache: "no-store"
+    });
+  } catch (error) {
+    if (error instanceof TypeError) throw new RetryableSyncError("The task sync server could not be reached.", { cause: error });
+    throw error;
+  }
+  if (response.status === 429 || response.status >= 500) {
+    throw new RetryableSyncError(`Task sync is temporarily unavailable (HTTP ${response.status}).`);
+  }
+  let payload;
+  try {
+    payload = await response.json();
+  } catch (error) {
+    if (error instanceof TypeError) throw new RetryableSyncError("The task sync response was interrupted.", { cause: error });
+    throw error;
+  }
   if (!response.ok) throw new Error(payload.error || `Task sync failed (HTTP ${response.status}).`);
   if (!Array.isArray(payload.tasks)) throw new Error("Task sync returned an invalid response.");
   return payload;
@@ -153,22 +174,45 @@ async function synchronize(recover = false) {
   });
 }
 
+function canReconnect() {
+  return nativeApp ? !!nativeToken : !!webAccount;
+}
+
+function syncFailed(error, expectedAccount, expectedGeneration) {
+  console.error("Task synchronization failed.", error);
+  if (accountId !== expectedAccount || generation !== expectedGeneration) return;
+  if (error instanceof ReauthenticationRequired) {
+    accountId = "";
+    generation += 1;
+    nativeToken = "";
+    webAccount = null;
+    showSignedIn(false);
+  }
+  setStatus(`${error.message || "Task synchronization failed."} Your tasks remain on this device.${error instanceof RetryableSyncError ? " Retrying automatically." : ""}`);
+  if (error instanceof RetryableSyncError) {
+    const delay = retryDelay;
+    retryDelay = Math.min(retryDelay * 2, 60_000);
+    scheduleSync(delay);
+  }
+}
+
 function scheduleSync(delay = 800) {
-  if (!accountId || conflict) return;
+  if (conflict || (!accountId && !canReconnect())) return;
   clearTimeout(syncTimer);
   syncTimer = setTimeout(() => {
+    if (!accountId) {
+      if (reconnectPromise || !canReconnect()) return;
+      const attempt = connect();
+      reconnectPromise = attempt;
+      const expectedGeneration = generation;
+      void attempt.catch((error) => syncFailed(error, "", expectedGeneration))
+        .finally(() => { if (reconnectPromise === attempt) reconnectPromise = null; });
+      return;
+    }
     const expectedAccount = accountId;
     const expectedGeneration = generation;
-    void synchronize().catch((error) => {
-      console.error("Task synchronization failed.", error);
-      if (accountId !== expectedAccount || generation !== expectedGeneration) return;
-      if (error instanceof ReauthenticationRequired) {
-        accountId = "";
-        generation += 1;
-        showSignedIn(false);
-      }
-      setStatus(`${error.message || "Task synchronization failed."} Your tasks remain on this device.`);
-    });
+    void synchronize().then(() => { if (generation === expectedGeneration) retryDelay = 5_000; })
+      .catch((error) => syncFailed(error, expectedAccount, expectedGeneration));
   }, delay);
 }
 
@@ -204,6 +248,7 @@ async function connect() {
   });
   if (generation !== expectedGeneration) return;
   accountId = remote.accountId;
+  retryDelay = 5_000;
   conflict = false;
   recoverButton.hidden = true;
   showSignedIn(true);
@@ -236,7 +281,8 @@ async function signIn() {
     }
   } catch (error) {
     console.error("Azure sign-in failed.", error);
-    setStatus(error.message || "Azure sign-in failed.");
+    setStatus(`${error.message || "Azure sign-in failed."}${error instanceof RetryableSyncError && canReconnect() ? " Retrying automatically." : ""}`);
+    if (error instanceof RetryableSyncError) scheduleSync(retryDelay);
   } finally {
     signInButton.disabled = false;
   }
@@ -254,14 +300,15 @@ async function signOut() {
   accountId = "";
   nativeToken = "";
   nativeTokenExpires = 0;
+  const signedOutAccount = webAccount;
+  webAccount = null;
   conflict = false;
   recoverButton.hidden = true;
   clearTimeout(syncTimer);
   showSignedIn(false);
   window.dispatchEvent(new Event("ados:sync-auth-changed"));
   try {
-    if (!nativeApp && webAccount) await msal.clearCache({ account: webAccount });
-    webAccount = null;
+    if (!nativeApp && signedOutAccount) await msal.clearCache({ account: signedOutAccount });
     setStatus("Signed out on this device. Your tasks remain here.");
   } catch (error) {
     console.error("Could not clear the Azure sign-in.", error);
@@ -297,7 +344,8 @@ async function initialize() {
   } catch (error) {
     console.error("Could not restore Azure task sync.", error);
     showSignedIn(false);
-    setStatus(error.message || "Could not restore Azure task sync.");
+    setStatus(`${error.message || "Could not restore Azure task sync."}${error instanceof RetryableSyncError && canReconnect() ? " Retrying automatically." : ""}`);
+    if (error instanceof RetryableSyncError) scheduleSync(retryDelay);
   }
 }
 

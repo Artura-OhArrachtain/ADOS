@@ -151,6 +151,33 @@ app.http("assistantNotebooks", {
   }
 });
 
+app.http("assistantBackup", {
+  route: "assistant/backup",
+  methods: ["GET", "POST"],
+  authLevel: "anonymous",
+  handler: async (request, context) => {
+    try {
+      const userId = await authenticate(request);
+      const assistant = getAssistantStore();
+      if (request.method === "GET") return { jsonBody: await assistant.readBackup(userId) };
+      const text = await request.text();
+      if (Buffer.byteLength(text, "utf8") > 1_000_000) throw new SyncError(413, "Pal backup is too large.");
+      let backup;
+      try {
+        backup = JSON.parse(text);
+      } catch (error) {
+        if (!(error instanceof SyntaxError)) throw error;
+        throw new SyncError(400, "Pal backup must be valid JSON.");
+      }
+      return { jsonBody: await assistant.mergeBackup(userId, backup) };
+    } catch (error) {
+      if (error instanceof SyncError) return { status: error.status, jsonBody: { error: error.message } };
+      context.error("Pal backup failed.", error);
+      return { status: 500, jsonBody: { error: "Pal backup failed. Please try again." } };
+    }
+  }
+});
+
 app.http("publicSearch", {
   route: "assistant/public-search",
   methods: ["POST"],

@@ -7,17 +7,17 @@ env.backends.onnx.wasm.numThreads = 1;
 let answererPromise;
 let transcriberPromise;
 
-function progress(data) {
+function progress(id, data) {
   if (data.status === "progress" && Number.isFinite(data.progress)) {
-    self.postMessage({ type: "progress", message: `Downloading local AI: ${Math.round(data.progress)}%` });
+    self.postMessage({ id, type: "progress", message: `Downloading ${data.file || "local AI model"}: ${Math.round(data.progress)}%` });
   }
 }
 
-async function answerer() {
+async function answerer(id) {
   if (!answererPromise) {
     answererPromise = pipeline("question-answering", "Xenova/distilbert-base-cased-distilled-squad", {
       dtype: "q8",
-      progress_callback: progress
+      progress_callback: (data) => progress(id, data)
     }).catch((error) => {
       answererPromise = null;
       throw error;
@@ -26,11 +26,11 @@ async function answerer() {
   return answererPromise;
 }
 
-async function transcriber() {
+async function transcriber(id) {
   if (!transcriberPromise) {
-    transcriberPromise = pipeline("automatic-speech-recognition", "onnx-community/whisper-tiny.en", {
+    transcriberPromise = pipeline("automatic-speech-recognition", "onnx-community/whisper-base", {
       dtype: "q8",
-      progress_callback: progress
+      progress_callback: (data) => progress(id, data)
     }).catch((error) => {
       transcriberPromise = null;
       throw error;
@@ -43,12 +43,15 @@ self.addEventListener("message", async (event) => {
   const { id, action } = event.data;
   try {
     if (action === "transcribe") {
-      const model = await transcriber();
-      const result = await model(event.data.audio);
+      const model = await transcriber(id);
+      self.postMessage({ id, type: "progress", message: "Transcribing locally. This may take a few minutes…" });
+      const options = { task: "transcribe", chunk_length_s: 30, stride_length_s: 5 };
+      if (event.data.language) options.language = event.data.language;
+      const result = await model(event.data.audio, options);
       if (typeof result.text !== "string" || !result.text.trim()) throw new Error("No speech was recognized.");
       self.postMessage({ id, text: result.text.trim() });
     } else if (action === "answer") {
-      const model = await answerer();
+      const model = await answerer(id);
       let best;
       for (let index = 0; index < event.data.excerpts.length; index += 1) {
         const result = await model(event.data.question, event.data.excerpts[index]);

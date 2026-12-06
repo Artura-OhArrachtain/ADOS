@@ -6,7 +6,7 @@ import vm from "node:vm";
 const source = (await readFile(new URL("../assistant.js", import.meta.url), "utf8"))
   .replace(/^import .*;\n/gm, "");
 
-function createPal({ beforeFetch } = {}) {
+function createPal({ beforeFetch, onWorkerMessage } = {}) {
   class Element {
     constructor(select = false) {
       this.select = select;
@@ -58,17 +58,23 @@ function createPal({ beforeFetch } = {}) {
   ];
   const items = [{ title: "Source note", kind: "note", text: "Useful synthetic information" }];
   const requests = [];
+  const workerRequests = [];
+  const listeners = {};
   let account = "account";
   const context = vm.createContext({
     document,
     window: {
       ADOSAzureSync: { accountId: () => account, accessToken: async () => "token" },
-      addEventListener() {}
+      addEventListener(type, handler) { (listeners[type] ||= []).push(handler); }
     },
     pdfjs: { GlobalWorkerOptions: {} },
     Worker: class {
       addEventListener(type, handler) { if (type === "message") this.onmessage = handler; }
-      postMessage(message) { this.onmessage({ data: { id: message.id, answer: "Local answer", index: 0 } }); }
+      postMessage(message) {
+        workerRequests.push(message);
+        if (onWorkerMessage) onWorkerMessage(message, (data) => this.onmessage({ data }));
+        else this.onmessage({ data: { id: message.id, text: "Transcribed text", answer: "Local answer", index: 0 } });
+      }
     },
     URL, TextEncoder, console, crypto: { randomUUID: () => "entry-id" },
     fetch: async (url, options) => {
@@ -91,8 +97,80 @@ function createPal({ beforeFetch } = {}) {
     }
   });
   vm.runInContext(source, context);
-  return { context, elements, books, items, requests, setAccount(value) { account = value; } };
+  return { context, elements, books, items, requests, workerRequests, listeners, setAccount(value) { account = value; } };
 }
+
+function addRecordingMocks(pal) {
+  let active;
+  const track = { stopped: false, stop() { this.stopped = true; } };
+  pal.context.navigator = { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [track] }) } };
+  pal.context.Blob = Blob;
+  pal.context.setInterval = () => 1;
+  pal.context.clearInterval = () => {};
+  pal.context.MediaRecorder = class {
+    constructor() { active = this; this.state = "inactive"; this.listeners = {}; }
+    addEventListener(type, listener) { this.listeners[type] = listener; }
+    start() { this.state = "recording"; }
+    stop() {
+      this.state = "inactive";
+      this.listeners.dataavailable({ data: new Blob(["synthetic"]) });
+      this.stopped = this.listeners.stop();
+    }
+  };
+  pal.context.AudioContext = class {
+    async decodeAudioData() { return { duration: 1 }; }
+    async close() {}
+  };
+  pal.context.OfflineAudioContext = class {
+    constructor() { this.destination = {}; }
+    createBufferSource() { return { connect() {}, start() {} }; }
+    async startRendering() { return { getChannelData: () => new Float32Array(16000) }; }
+  };
+  return { track, active: () => active };
+}
+
+test("recording transcribes the selected language locally and preserves an existing draft", async () => {
+  const pal = createPal();
+  await new Promise(setImmediate);
+  const recording = addRecordingMocks(pal);
+  pal.elements.get("#assistant-note").value = "Draft";
+  pal.elements.get("#assistant-voice-language").value = "fr";
+  await pal.elements.get("#assistant-record").listeners.click();
+  assert.match(pal.elements.get("#assistant-record-progress").textContent, /0:00/);
+  await pal.elements.get("#assistant-record").listeners.click();
+  await recording.active().stopped;
+  assert.equal(recording.track.stopped, true);
+  assert.equal(pal.workerRequests.at(-1).language, "fr");
+  assert.equal(pal.elements.get("#assistant-note").value, "Draft\nTranscribed text");
+});
+
+test("an account change during transcription cannot append audio to another account's draft", async () => {
+  let reply;
+  let request;
+  const pal = createPal({ onWorkerMessage(message, respond) { request = message; reply = respond; } });
+  await new Promise(setImmediate);
+  const recording = addRecordingMocks(pal);
+  await pal.elements.get("#assistant-record").listeners.click();
+  await pal.elements.get("#assistant-record").listeners.click();
+  await new Promise(setImmediate);
+  pal.setAccount("another-account");
+  await vm.runInContext("refreshAccount()", pal.context);
+  reply({ id: request.id, text: "Transcribed text" });
+  await recording.active().stopped;
+  assert.equal(pal.elements.get("#assistant-note").value, "");
+  assert.equal(recording.track.stopped, true);
+});
+
+test("refreshing after a backup import preserves unsaved drafts", async () => {
+  const pal = createPal();
+  await new Promise(setImmediate);
+  pal.elements.get("#assistant-note").value = "Draft text";
+  pal.books.push({ id: "imported", title: "Imported", entries: [] });
+  pal.listeners["ados:pal-backup-imported"][0]();
+  await new Promise(setImmediate);
+  assert.equal(pal.elements.get("#assistant-note").value, "Draft text");
+  assert.equal(pal.elements.get("#pal-notebook-select").children.length, 3);
+});
 
 test("overlapping source refresh and save retain the newly saved item", async () => {
   let releaseRead;
