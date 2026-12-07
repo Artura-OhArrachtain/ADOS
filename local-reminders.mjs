@@ -23,6 +23,7 @@ export async function scheduleLocalReminders(plugin, tasks, now = Date.now()) {
       id,
       title: "ADOS reminder",
       body: task.title,
+      largeIcon: "ados_notification",
       schedule: { at: due, allowWhileIdle: true },
       extra: { kind: KIND, taskId: task.id }
     });

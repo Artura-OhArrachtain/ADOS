@@ -19,6 +19,7 @@ test("schedules future unfinished tasks and cancels stale ADOS reminders only", 
   ];
   assert.equal(await scheduleLocalReminders(plugin, tasks, Date.parse("2030-01-01T00:00:00Z")), 1);
   assert.equal(calls[0][1][0].extra.taskId, "future");
+  assert.equal(calls[0][1][0].largeIcon, "ados_notification");
   assert.deepEqual(calls[1], ["cancel", [{ id: 8 }]]);
 });
 

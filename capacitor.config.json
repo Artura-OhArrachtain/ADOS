@@ -4,6 +4,9 @@
   "webDir": "www",
   "backgroundColor": "#f8f4e9",
   "plugins": {
+    "LocalNotifications": {
+      "smallIcon": "ic_stat_ados"
+    },
     "CapacitorHttp": {
       "enabled": true
     }

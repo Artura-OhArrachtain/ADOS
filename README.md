@@ -74,7 +74,7 @@ In the app, select the ADOS emblem and go to **Settings → Connect Google** to 
 
 The Azure browser app registers standard Web Push subscriptions and schedules after sign-in and notification permission. Browser-vendor push infrastructure delivers messages; Chrome uses Google infrastructure without an app Firebase project or SDK. Schedules reflect changes from other devices only after this browser synchronizes. Background delivery has not been verified and may not work.
 
-The development Android app schedules reminders locally after notification permission is granted; it may need exact-alarm permission for timely delivery.
+The development Android app schedules reminders locally after notification permission is granted; it may need exact-alarm permission for timely delivery. Notifications use the ADOS logo, with a simplified monochrome status-bar icon as required by Android.
 
 ## Google Calendar
 
