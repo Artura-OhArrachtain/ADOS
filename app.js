@@ -925,10 +925,7 @@ function googleEventBody(task) {
     summary: task.title,
     description: `ADOS task · ${task.category}${task.completed ? " · Completed" : ""}`,
     transparency: task.completed ? "transparent" : "opaque",
-    extendedProperties: { private: privateProperties },
-    reminders: task.time
-      ? { useDefault: false, overrides: [{ method: "popup", minutes: 0 }] }
-      : { useDefault: true }
+    extendedProperties: { private: privateProperties }
   };
 
   if (task.time) {
@@ -1088,7 +1085,8 @@ async function syncGoogleCalendar({ quiet = false } = {}) {
         ? "Google session expired. Reconnect to resume syncing."
         : `Google sync failed: ${error.message}`);
       if (!quiet) showToast("Google Calendar sync failed", error.message);
-      if (error.status !== 401 && getValidGoogleToken()) {
+      const retryable = !error.status || error.status === 408 || error.status === 429 || error.status >= 500;
+      if (retryable && getValidGoogleToken()) {
         const delay = googleSyncRetryDelay;
         googleSyncRetryDelay = Math.min(googleSyncRetryDelay * 2, 60_000);
         window.clearTimeout(googleSyncTimer);

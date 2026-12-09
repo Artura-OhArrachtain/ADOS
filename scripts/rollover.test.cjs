@@ -367,6 +367,13 @@ test("calendar sync updates the existing event even when its old date is outside
   await vm.runInContext("syncGoogleCalendar({ quiet: true })", app.context);
   assert.deepEqual(calls.map(({ method }) => method), ["GET", "PATCH"]);
   assert.equal(calls[1].body.start.date, "2026-12-04");
+  assert.equal(Object.hasOwn(calls[1].body, "reminders"), false);
+});
+
+test("calendar event payloads do not manage Google reminders", () => {
+  const app = createApp([task("timed", "2026-12-04", false, "09:00")]);
+  const body = vm.runInContext("googleEventBody(tasks[0])", app.context);
+  assert.equal(Object.hasOwn(body, "reminders"), false);
 });
 
 test("calendar sync recreates an event only when its saved ID no longer exists", async () => {
