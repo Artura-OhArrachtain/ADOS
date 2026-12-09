@@ -7,6 +7,7 @@ const THEME_STORAGE_KEY = "daylight.theme.v1";
 const CUSTOM_THEME_KEY = "ados.theme.custom.v1";
 const GOOGLE_ACCOUNT_KEY = "daylight.google.email.v1";
 const GOOGLE_DELETE_QUEUE_KEY = "daylight.google.delete-queue.v1";
+const GOOGLE_EVENT_SNAPSHOT_PREFIX = "daylight.google.events.v1.";
 const GOOGLE_CALENDAR_SCOPE = "https://www.googleapis.com/auth/calendar.events.owned";
 const THEMES = ["garden", "lavender", "sunrise", "sky", "dark", "custom"];
 let today = new Date();
@@ -26,9 +27,12 @@ let googleAccessToken = null;
 let googleTokenExpiresAt = 0;
 let googleTokenTimer = 0;
 let googleNativeAuthInitialization = null;
-let googleEvents = [];
+const initialGoogleSnapshot = loadGoogleEventSnapshot(googleAccountEmail);
+let googleEvents = initialGoogleSnapshot.events;
+let googleEventsSyncedAt = initialGoogleSnapshot.updatedAt;
 let googleSyncTimer = null;
 let googleSyncPromise = null;
+let googleSyncRetryDelay = 5_000;
 let googleDeleteQueue = loadGoogleDeleteQueue();
 
 const taskForm = document.querySelector("#task-form");
@@ -290,6 +294,59 @@ function saveGoogleAccountEmail(email) {
   } catch (error) {
     console.error("Could not save the linked Google account.", error);
     showToast("Account preference wasn’t saved", "Reconnect to Google after reopening the app.");
+  }
+}
+
+function googleEventSnapshotKey(email) {
+  return `${GOOGLE_EVENT_SNAPSHOT_PREFIX}${encodeURIComponent(email.toLowerCase())}`;
+}
+
+function loadGoogleEventSnapshot(email) {
+  if (!email) return { events: [], updatedAt: 0 };
+  try {
+    const stored = JSON.parse(localStorage.getItem(googleEventSnapshotKey(email)) || "null");
+    if (!stored || !Array.isArray(stored.events)) return { events: [], updatedAt: 0 };
+    return {
+      events: stored.events.filter((event) =>
+        event &&
+        typeof event.id === "string" &&
+        event.start &&
+        (typeof event.start.date === "string" || typeof event.start.dateTime === "string")
+      ),
+      updatedAt: Number.isFinite(stored.updatedAt) ? stored.updatedAt : 0
+    };
+  } catch (error) {
+    console.error("Could not load the saved Google Calendar view.", error);
+    return { events: [], updatedAt: 0 };
+  }
+}
+
+function saveGoogleEventSnapshot(events, accountEmail = googleAccountEmail) {
+  if (!accountEmail) return;
+  googleEventsSyncedAt = Date.now();
+  try {
+    localStorage.setItem(googleEventSnapshotKey(accountEmail), JSON.stringify({
+      events: events.map((event) => ({
+        id: event.id,
+        summary: event.summary || "",
+        start: event.start,
+        end: event.end,
+        status: event.status
+      })),
+      updatedAt: googleEventsSyncedAt
+    }));
+  } catch (error) {
+    console.error("Could not save the Google Calendar view.", error);
+    showToast("Calendar view couldn’t be kept offline", "Your ADOS tasks are still saved on this device.");
+  }
+}
+
+function clearGoogleEventSnapshot(accountEmail) {
+  if (!accountEmail) return;
+  try {
+    localStorage.removeItem(googleEventSnapshotKey(accountEmail));
+  } catch (error) {
+    console.error("Could not remove the saved Google Calendar view.", error);
   }
 }
 
@@ -683,18 +740,21 @@ function setGoogleStatus(message) {
 function updateGoogleConnectionUI() {
   const configured = Boolean(getActiveGoogleClientId());
   const tokenAvailable = Boolean(googleAccessToken && googleTokenExpiresAt > Date.now() + 30_000);
+  const savedView = googleAccountEmail && googleEventsSyncedAt
+    ? ` The saved calendar view from ${new Date(googleEventsSyncedAt).toLocaleString()} remains available on this device.`
+    : "";
   googleConnectButton.textContent = googleAccountEmail ? "Reconnect Google" : "Connect Google";
   googleSyncButton.disabled = !googleAccountEmail;
   googleDisconnectButton.hidden = !googleAccountEmail;
 
   if (!configured) {
     setGoogleStatus(isNativeApp()
-      ? "Add an Android Web OAuth client ID to google-calendar-config.js to enable sign-in."
-      : "Add your Google OAuth client ID to google-calendar-config.js to enable sign-in.");
+      ? `Add an Android Web OAuth client ID to google-calendar-config.js to enable sign-in.${savedView}`
+      : `Add your Google OAuth client ID to google-calendar-config.js to enable sign-in.${savedView}`);
   } else if (tokenAvailable) {
     setGoogleStatus(`Connected as ${googleAccountEmail}. Sync is active for this app session.`);
   } else if (googleAccountEmail) {
-    setGoogleStatus(`Google account remembered: ${googleAccountEmail}. Reconnect to sync this session.`);
+    setGoogleStatus(`Google account remembered: ${googleAccountEmail}. Reconnect to resume live sync.${savedView || " Your ADOS tasks remain saved on this device."}`);
   } else {
     setGoogleStatus("Sign in with Google to sync dated ADOS tasks and show your calendar events here.");
   }
@@ -1003,20 +1063,37 @@ async function syncGoogleCalendar({ quiet = false } = {}) {
       const managedEventIds = new Set(tasks
         .filter((task) => task.googleAccountEmail === googleAccountEmail && task.googleEventId)
         .map((task) => task.googleEventId));
-      googleEvents = events.filter((event) => {
+      const visibleEvents = events.filter((event) => {
         if (event.status === "cancelled" || managedEventIds.has(event.id)) return false;
         const taskId = event.extendedProperties?.private?.daylightTaskId;
         return !taskId || !localTaskIds.has(taskId);
       });
+      const { timeMin, timeMax } = getGoogleSyncWindow();
+      const startsAt = Date.parse(timeMin);
+      const endsAt = Date.parse(timeMax);
+      const outsideWindow = googleEvents.filter((event) => {
+        const start = Date.parse(event.start?.dateTime || event.start?.date || "");
+        return !Number.isFinite(start) || start < startsAt || start >= endsAt;
+      });
+      googleEvents = [...new Map([...outsideWindow, ...visibleEvents]
+        .map((event) => [event.id, event])).values()];
+      saveGoogleEventSnapshot(googleEvents);
       render();
       setGoogleStatus(`Synced ${googleAccountEmail}. ADOS tasks go to Google; Google-only events are read-only here.`);
+      googleSyncRetryDelay = 5_000;
       if (!quiet) showToast("Google Calendar synced", `${tasks.filter((task) => task.date).length} dated ${tasks.filter((task) => task.date).length === 1 ? "task" : "tasks"} checked.`);
     } catch (error) {
       console.error("Google Calendar sync failed.", error);
       setGoogleStatus(error.status === 401
         ? "Google session expired. Reconnect to resume syncing."
         : `Google sync failed: ${error.message}`);
-      showToast("Google Calendar sync failed", error.message);
+      if (!quiet) showToast("Google Calendar sync failed", error.message);
+      if (error.status !== 401 && getValidGoogleToken()) {
+        const delay = googleSyncRetryDelay;
+        googleSyncRetryDelay = Math.min(googleSyncRetryDelay * 2, 60_000);
+        window.clearTimeout(googleSyncTimer);
+        googleSyncTimer = window.setTimeout(() => void syncGoogleCalendar({ quiet: true }), delay);
+      }
     } finally {
       googleSyncPromise = null;
       googleSyncButton.disabled = !googleAccountEmail;
@@ -1048,9 +1125,18 @@ async function connectGoogle(prompt = "") {
     googleTokenTimer = window.setTimeout(() => {
       if (!getValidGoogleToken()) updateGoogleConnectionUI();
     }, Math.max(0, googleTokenExpiresAt - Date.now()));
+    const previousAccountEmail = googleAccountEmail;
     googleAccountEmail = await getGoogleAccountEmail(googleAccessToken);
+    if (previousAccountEmail &&
+        previousAccountEmail.toLowerCase() !== googleAccountEmail.toLowerCase()) {
+      clearGoogleEventSnapshot(previousAccountEmail);
+    }
     saveGoogleAccountEmail(googleAccountEmail);
+    const saved = loadGoogleEventSnapshot(googleAccountEmail);
+    googleEvents = saved.events;
+    googleEventsSyncedAt = saved.updatedAt;
     updateGoogleConnectionUI();
+    render();
     await syncGoogleCalendar();
   } catch (error) {
     console.error("Could not connect Google Calendar.", error);
@@ -1064,16 +1150,18 @@ async function connectGoogle(prompt = "") {
   }
 }
 
-function scheduleGoogleSync() {
+function scheduleGoogleSync(delay = 800) {
   if (!getValidGoogleToken()) {
-    if (googleAccountEmail) setGoogleStatus("Changes are saved on this device. Reconnect to send them to Google Calendar.");
+    if (googleAccountEmail) {
+      updateGoogleConnectionUI();
+    }
     return;
   }
   window.clearTimeout(googleSyncTimer);
   googleSyncTimer = window.setTimeout(async () => {
     if (googleSyncPromise) await googleSyncPromise;
     await syncGoogleCalendar({ quiet: true });
-  }, 800);
+  }, delay);
 }
 
 googleConnectButton.addEventListener("click", () => {
@@ -1091,8 +1179,11 @@ googleDisconnectButton.addEventListener("click", async () => {
   googleAccessToken = null;
   googleTokenExpiresAt = 0;
   window.clearTimeout(googleTokenTimer);
+  window.clearTimeout(googleSyncTimer);
+  clearGoogleEventSnapshot(googleAccountEmail);
   googleAccountEmail = "";
   googleEvents = [];
+  googleEventsSyncedAt = 0;
   saveGoogleAccountEmail("");
   if (isNativeApp() && getActiveGoogleClientId() && window.ADOSGoogleSignIn) {
     try {
@@ -1477,7 +1568,13 @@ function initialize() {
 }
 
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) checkReminders();
+  if (!document.hidden) {
+    checkReminders();
+    scheduleGoogleSync(0);
+  }
 });
+
+window.addEventListener("online", () => scheduleGoogleSync(0));
+window.setInterval(() => scheduleGoogleSync(0), 5 * 60_000);
 
 initialize();

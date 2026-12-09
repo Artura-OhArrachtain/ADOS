@@ -26,7 +26,7 @@ Uploads are limited to 10 MB, PDF documents to 20 pages, and OCR to English. Ima
 - Install the Android APK directly; tasks and preferences remain on the device.
 - Import and export calendar events with `.ics` files. Events with UIDs over 1,024 characters are skipped so imported tasks remain compatible with sync.
 - Export and import a JSON backup of all tasks, saved Pal materials, notebooks, entries and sources from Settings. Sign in first. JSON backups are unencrypted and contain private data; store them securely. Original uploads and unsaved drafts are not included. Imports merge into the signed-in account and keep existing items with matching IDs.
-- **Optionally connect Google Calendar**: dated ADOS tasks sync to the primary calendar, while Google-only events are shown read-only.
+- **Optionally connect Google Calendar**: dated ADOS tasks sync to the primary calendar, while Google-only events are shown read-only. A local event snapshot and all ADOS task changes remain available while the connection is interrupted.
 - Browser Web Push uses an Azure-backed schedule but delivery is unverified. Android uses local notifications.
 
 ## 🆕 New: SVG Optimizations

@@ -388,3 +388,52 @@ test("calendar sync recreates an event only when its saved ID no longer exists",
   assert.deepEqual(methods, ["GET", "POST"]);
   assert.equal(app.tasks()[0].googleEventId, "new-id");
 });
+
+test("a disconnected Google Calendar view is restored from its local snapshot", () => {
+  const shared = sharedStorage([]);
+  const email = "user@example.test";
+  shared.storage.set("daylight.google.email.v1", email);
+  shared.storage.set(`daylight.google.events.v1.${encodeURIComponent(email)}`, JSON.stringify({
+    updatedAt: Date.parse("2026-12-04T09:00:00"),
+    events: [{ id: "saved", summary: "Saved Google event", start: { date: "2026-12-04" } }]
+  }));
+  const app = createApp([], undefined, shared);
+  assert.match(app.document.querySelector("#google-event-list").innerHTML, /Saved Google event/);
+  assert.match(app.document.querySelector("#google-connection-status").textContent, /saved calendar view/i);
+
+  vm.runInContext(`
+    googleEvents = [{ id: "updated", summary: "Updated event", start: { dateTime: "2026-12-04T10:00:00" } }];
+    saveGoogleEventSnapshot(googleEvents);
+  `, app.context);
+  const saved = JSON.parse(shared.storage.get(`daylight.google.events.v1.${encodeURIComponent(email)}`));
+  assert.deepEqual(saved.events.map(({ id, summary }) => ({ id, summary })), [
+    { id: "updated", summary: "Updated event" }
+  ]);
+});
+
+test("Google sync replaces the saved window without discarding events outside it", async () => {
+  const shared = sharedStorage([]);
+  const email = "user@example.test";
+  shared.storage.set("daylight.google.email.v1", email);
+  const snapshotKey = `daylight.google.events.v1.${encodeURIComponent(email)}`;
+  shared.storage.set(snapshotKey, JSON.stringify({
+    updatedAt: Date.parse("2026-12-04T09:00:00"),
+    events: [
+      { id: "outside", summary: "Older imprint", start: { date: "2026-01-01" } },
+      { id: "removed", summary: "Removed event", start: { date: "2026-12-04" } }
+    ]
+  }));
+  const app = createApp([], undefined, shared);
+  vm.runInContext(`
+    googleAccessToken = "token";
+    googleTokenExpiresAt = Date.now() + 600000;
+    listGoogleEvents = async () => [
+      { id: "new", summary: "New event", start: { date: "2026-12-05" } }
+    ];
+    googleApiRequest = async () => ({});
+  `, app.context);
+  await vm.runInContext("syncGoogleCalendar({ quiet: true })", app.context);
+
+  const saved = JSON.parse(shared.storage.get(snapshotKey));
+  assert.deepEqual(saved.events.map(({ id }) => id).sort(), ["new", "outside"]);
+});

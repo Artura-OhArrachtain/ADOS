@@ -25,7 +25,8 @@ ADOS requests `openid`, `email`, and `calendar.events.owned` to identify the acc
 
 ## Using the connection
 
-- Sign in once per app session; sync runs after connection and after task changes while the token is valid.
-- After reopening ADOS or when Google expires the token, press **Reconnect Google** or **Sync now**. The account email is remembered locally, but the access token is not.
-- **Disconnect** forgets the local account link. To revoke Google's consent as well, remove ADOS from [Google Account third-party connections](https://myaccount.google.com/permissions).
+- Sign in once per app session; sync runs after connection, after task changes, when the app returns online or becomes visible, and periodically while the token is valid. Temporary failures retry with backoff.
+- ADOS saves dated task changes on this device immediately and keeps a local snapshot of read-only Google events. If the connection is interrupted, the saved calendar view remains available and pending task changes are sent after reconnection.
+- After reopening ADOS or when Google expires the token, press **Reconnect Google** or **Sync now**. The account email and calendar view are remembered locally, but the access token is not.
+- **Disconnect** forgets the local account link and removes the saved Google event view. To revoke Google's consent as well, remove ADOS from [Google Account third-party connections](https://myaccount.google.com/permissions).
 - Existing `.ics` import/export remains available for other calendar apps.
