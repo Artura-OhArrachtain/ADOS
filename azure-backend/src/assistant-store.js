@@ -19,6 +19,14 @@ function validTitle(title) {
   return typeof title === "string" && !!title.trim() && title.length <= 200;
 }
 
+function validTimestamp(value) {
+  return typeof value === "string" && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
+}
+
+function entryVersion(entry) {
+  return entry.updatedAt || entry.createdAt;
+}
+
 function validateSources(sources, label) {
   if (!Array.isArray(sources) || sources.length > 10) throw new SyncError(400, `Invalid ${label} sources.`);
   for (const source of sources) {
@@ -49,13 +57,21 @@ function validateNotebookOperation(operation) {
     "rename-notebook": ["action", "id", "title"],
     "delete-notebook": ["action", "id"],
     "add-entry": ["action", "id", "notebookId", "title", "text", "sources", "origin"],
+    "update-entry": ["action", "id", "notebookId", "title", "text", "baseUpdatedAt"],
     "delete-entry": ["action", "id", "notebookId"]
   };
   const allowed = Object.hasOwn(allowedByAction, operation.action) ? allowedByAction[operation.action] : undefined;
   if (!allowed || Object.keys(operation).some((key) => !allowed.includes(key)) ||
-      (["create-notebook", "rename-notebook", "add-entry"].includes(operation.action) && !validTitle(operation.title)) ||
-      (["add-entry", "delete-entry"].includes(operation.action) && !validId(operation.notebookId))) {
+      (["create-notebook", "rename-notebook", "add-entry", "update-entry"].includes(operation.action) && !validTitle(operation.title)) ||
+      (["add-entry", "update-entry", "delete-entry"].includes(operation.action) && !validId(operation.notebookId))) {
     throw new SyncError(400, "Invalid notebook operation.");
+  }
+  if (operation.action === "update-entry") {
+    if (typeof operation.text !== "string" || !operation.text.trim() || !validTimestamp(operation.baseUpdatedAt) ||
+        Buffer.byteLength(JSON.stringify(operation), "utf8") > MAX_ITEM_BYTES) {
+      throw new SyncError(400, "Invalid or oversized notebook edit.");
+    }
+    return;
   }
   if (operation.action !== "add-entry") return;
   if (typeof operation.text !== "string" || !operation.text.trim() ||
@@ -122,8 +138,6 @@ function validateBackup(backup) {
   const invalid = () => { throw new SyncError(400, "Invalid Pal backup."); };
   const objectWithKeys = (value, keys) => value && typeof value === "object" && !Array.isArray(value) &&
     Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
-  const validTimestamp = (value) => typeof value === "string" &&
-    Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
   if (!objectWithKeys(backup, ["items", "notebooks"]) ||
       !Array.isArray(backup.items) || backup.items.length > MAX_ITEMS ||
       !Array.isArray(backup.notebooks) || backup.notebooks.length > MAX_NOTEBOOKS) invalid();
@@ -143,8 +157,9 @@ function validateBackup(backup) {
     notebookIds.add(notebook.id);
     const entryIds = new Set();
     for (const entry of notebook.entries) {
-      if (!hasKeys(entry, ["id", "title", "text", "sources", "createdAt"], ["origin"]) ||
-          !validTimestamp(entry.createdAt) || entryIds.has(entry.id)) invalid();
+      if (!hasKeys(entry, ["id", "title", "text", "sources", "createdAt"], ["origin", "updatedAt"]) ||
+          !validTimestamp(entry.createdAt) || ("updatedAt" in entry && !validTimestamp(entry.updatedAt)) ||
+          entryIds.has(entry.id)) invalid();
       validateNotebookOperation({ action: "add-entry", id: entry.id, notebookId: notebook.id,
         title: entry.title, text: entry.text, sources: entry.sources,
         ...(Object.hasOwn(entry, "origin") ? { origin: entry.origin } : {}) });
@@ -274,6 +289,20 @@ function createAssistantStore(container) {
         if (operation.action === "delete-entry") {
           if (!existing) return { changed: false, value: notebooks };
           notebook.entries.splice(notebook.entries.indexOf(existing), 1);
+        } else if (operation.action === "update-entry") {
+          if (!existing) {
+            throw Object.assign(new SyncError(404, "This note was deleted on another device."), { reason: "entry-deleted" });
+          }
+          // A retried edit that already landed is not a conflict.
+          if (existing.title === operation.title && existing.text === operation.text) return { changed: false, value: notebooks };
+          const version = entryVersion(existing);
+          if (operation.baseUpdatedAt !== version) {
+            throw Object.assign(new SyncError(409, "This note was changed on another device."), { reason: "entry-conflict" });
+          }
+          existing.title = operation.title;
+          existing.text = operation.text;
+          // Always move forward, even within one millisecond, so an older base can never match again.
+          existing.updatedAt = new Date(Math.max(Date.now(), Date.parse(version) + 1)).toISOString();
         } else {
           if (existing) {
             if (existing.title !== operation.title || existing.text !== operation.text ||
@@ -286,10 +315,11 @@ function createAssistantStore(container) {
           if (notebooks.reduce((count, entry) => count + entry.entries.length, 0) >= MAX_ENTRIES) {
             throw new SyncError(413, "Pal's Notes is full. Delete an entry first.");
           }
+          const createdAt = new Date().toISOString();
           notebook.entries.push({
             id: operation.id, title: operation.title, text: operation.text,
             sources: operation.sources, ...(operation.origin ? { origin: operation.origin } : {}),
-            createdAt: new Date().toISOString()
+            createdAt, updatedAt: createdAt
           });
         }
       }

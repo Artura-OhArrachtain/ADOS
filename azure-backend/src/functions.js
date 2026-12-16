@@ -144,7 +144,9 @@ app.http("assistantNotebooks", {
       }
       return { jsonBody: { notebooks: await assistant.applyNotebook(userId, operation) } };
     } catch (error) {
-      if (error instanceof SyncError) return { status: error.status, jsonBody: { error: error.message } };
+      if (error instanceof SyncError) {
+        return { status: error.status, jsonBody: { error: error.message, ...(error.reason ? { reason: error.reason } : {}) } };
+      }
       context.error("Notebook storage failed.", error);
       return { status: 500, jsonBody: { error: "Notebook storage failed. Please try again." } };
     }

@@ -26,6 +26,11 @@ On branch `review/loops-and-spec` (local, not pushed):
 - **L1 and F2 done**, with backend and client tests. Deploy the backend before the web app: the
   current backend rejects `origin` on answer entries (400) and has no `/assistant/history` route.
   The client degrades: history shows "unavailable" and notes keep working.
+- **F1 done.** An entry's version is `updatedAt`, falling back to `createdAt` for older entries (no
+  migration). A retried edit whose content already matches is a no-op, not a conflict. Conflicts
+  return 409 and deleted entries 404, each with a `reason` the client reads. The route passes
+  `reason` through, but `functions.js` has no tests, so that one line is covered only by reading.
+  Same deploy order: the current backend rejects `update-entry` (400) and the edit shows that error.
 
 ## Phase 0 · Repo hygiene
 

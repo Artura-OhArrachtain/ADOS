@@ -248,7 +248,17 @@
             <input id="pal-entry-title" type="text" maxlength="200">
             <label for="pal-entry-text">Note</label>
             <textarea id="pal-entry-text" rows="4" maxlength="40000"></textarea>
-            <button class="calendar-action-button" id="pal-save-entry" type="button">Save note to notebook</button>
+            <div class="calendar-actions">
+              <button class="calendar-action-button" id="pal-save-entry" type="button">Save note to notebook</button>
+              <button class="calendar-action-button secondary hidden" id="pal-cancel-edit" type="button">Cancel</button>
+            </div>
+            <div class="hidden" id="pal-entry-conflict" role="alert">
+              <p class="calendar-help">Changed on another device. Reload shows the latest version and discards your changes; Save as new note keeps both.</p>
+              <div class="calendar-actions">
+                <button class="calendar-action-button secondary" id="pal-conflict-reload" type="button">Reload</button>
+                <button class="calendar-action-button secondary" id="pal-conflict-save-new" type="button">Save as new note</button>
+              </div>
+            </div>
             <div id="pal-notebook-entries"></div>
           </section>
         </section>

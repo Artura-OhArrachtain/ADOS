@@ -254,3 +254,105 @@ test("history gives up its oldest records when storage is full, and other writes
   assert.deepEqual((await store.readHistory("one")).map((record) => record.question),
     history.map((record) => record.question));
 });
+
+async function notebookWithEntry(store, entry = {}) {
+  await store.applyNotebook("one", { action: "create-notebook", id: firstId, title: "Notes" });
+  await store.applyNotebook("one", { action: "add-entry", id: secondId, notebookId: firstId, title: "Draft",
+    text: "First version", sources: [{ title: "Clinic", text: "Friday" }], origin: "pal-answer", ...entry });
+  return (await store.readNotebooks("one"))[0].entries[0];
+}
+
+function edit(base, fields = {}) {
+  return { action: "update-entry", id: secondId, notebookId: firstId, title: "Edited", text: "Second version",
+    baseUpdatedAt: base, ...fields };
+}
+
+test("notebook entries can be edited from the version they started with", async () => {
+  const store = createAssistantStore(container());
+  const original = await notebookWithEntry(store);
+  assert.equal(original.updatedAt, original.createdAt);
+  await store.applyNotebook("one", edit(original.updatedAt));
+  const [edited] = (await store.readNotebooks("one"))[0].entries;
+  assert.deepEqual({ title: edited.title, text: edited.text }, { title: "Edited", text: "Second version" });
+  assert.ok(Date.parse(edited.updatedAt) > Date.parse(original.updatedAt));
+  assert.deepEqual({ createdAt: edited.createdAt, origin: edited.origin, sources: edited.sources },
+    { createdAt: original.createdAt, origin: original.origin, sources: original.sources });
+
+  await store.applyNotebook("one", edit(original.updatedAt));
+  assert.equal((await store.readNotebooks("one"))[0].entries[0].updatedAt, edited.updatedAt, "a retried edit is a no-op");
+  await assert.rejects(store.applyNotebook("one", edit(original.updatedAt, { text: "Stale device" })),
+    { status: 409, reason: "entry-conflict" });
+  assert.equal((await store.readNotebooks("one"))[0].entries[0].text, "Second version");
+
+  const restored = await store.readBackup("one");
+  assert.equal(restored.notebooks[0].entries[0].updatedAt, edited.updatedAt);
+  await store.mergeBackup("two", restored);
+  assert.equal((await store.readNotebooks("two"))[0].entries[0].updatedAt, edited.updatedAt);
+
+  await store.applyNotebook("one", { action: "delete-entry", id: secondId, notebookId: firstId });
+  await assert.rejects(store.applyNotebook("one", edit(edited.updatedAt, { text: "Third" })),
+    { status: 404, reason: "entry-deleted" });
+});
+
+test("entries saved before edits existed are edited from their creation time", async () => {
+  const store = createAssistantStore(container());
+  const createdAt = "2020-01-02T00:00:00.000Z";
+  await store.mergeBackup("one", { items: [], notebooks: [{ id: firstId, title: "Old", entries: [
+    { id: secondId, title: "Old note", text: "Old text", sources: [], createdAt }
+  ] }] });
+  await assert.rejects(store.applyNotebook("one", edit("2020-01-01T00:00:00.000Z")), { status: 409 });
+  await store.applyNotebook("one", edit(createdAt));
+  const [entry] = (await store.readNotebooks("one"))[0].entries;
+  assert.equal(entry.text, "Second version");
+  assert.equal(Object.hasOwn(entry, "origin"), false);
+});
+
+test("edits in the same millisecond still move the version forward", async () => {
+  const store = createAssistantStore(container());
+  const original = await notebookWithEntry(store);
+  const realNow = Date.now;
+  Date.now = () => Date.parse(original.createdAt);
+  try {
+    await store.applyNotebook("one", edit(original.updatedAt));
+    const first = (await store.readNotebooks("one"))[0].entries[0].updatedAt;
+    await store.applyNotebook("one", edit(first, { text: "Third version" }));
+    const second = (await store.readNotebooks("one"))[0].entries[0].updatedAt;
+    assert.ok(original.updatedAt < first && first < second, `${original.updatedAt} < ${first} < ${second}`);
+    await assert.rejects(store.applyNotebook("one", edit(first, { text: "Stale" })), { status: 409 });
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("notebook edits reject malformed requests and leave sources read-only", async () => {
+  const store = createAssistantStore(container());
+  const original = await notebookWithEntry(store);
+  const { baseUpdatedAt: _base, ...withoutBase } = edit(original.updatedAt);
+  for (const invalid of [
+    withoutBase,
+    edit("yesterday"),
+    edit(original.updatedAt, { text: "" }),
+    edit(original.updatedAt, { title: "" }),
+    edit(original.updatedAt, { text: "x".repeat(100_001) }),
+    edit(original.updatedAt, { sources: [] }),
+    edit(original.updatedAt, { origin: "note" }),
+    edit(original.updatedAt, { notebookId: "not-a-uuid" })
+  ]) {
+    await assert.rejects(store.applyNotebook("one", invalid), { status: 400 });
+  }
+  await assert.rejects(store.applyNotebook("one", edit(original.updatedAt, { notebookId: randomUUID() })), { status: 404 });
+});
+
+test("two devices editing the same version at once: one saves, the other gets a conflict", async () => {
+  const store = createAssistantStore(container());
+  const original = await notebookWithEntry(store);
+  const results = await Promise.allSettled([
+    store.applyNotebook("one", edit(original.updatedAt, { text: "Phone" })),
+    store.applyNotebook("one", edit(original.updatedAt, { text: "Laptop" }))
+  ]);
+  assert.deepEqual(results.map((result) => result.status).sort(), ["fulfilled", "rejected"]);
+  const rejected = results.find((result) => result.status === "rejected").reason;
+  assert.equal(rejected.reason, "entry-conflict");
+  const winner = results.findIndex((result) => result.status === "fulfilled") === 0 ? "Phone" : "Laptop";
+  assert.equal((await store.readNotebooks("one"))[0].entries[0].text, winner);
+});

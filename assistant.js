@@ -28,6 +28,9 @@ const notebookEntries = document.querySelector("#pal-notebook-entries");
 const entryTitle = document.querySelector("#pal-entry-title");
 const entryText = document.querySelector("#pal-entry-text");
 const historyElement = document.querySelector("#pal-history");
+const saveEntryButton = document.querySelector("#pal-save-entry");
+const cancelEditButton = document.querySelector("#pal-cancel-edit");
+const entryConflict = document.querySelector("#pal-entry-conflict");
 const worker = new Worker("./assistant-worker.js", { type: "module" });
 pdfjs.GlobalWorkerOptions.workerSrc = "./assistant-runtime/pdf.worker.min.mjs";
 let items = [];
@@ -39,6 +42,7 @@ let notebookQueue = Promise.resolve();
 let history = [];
 let historyQueue = Promise.resolve();
 let lastSource;
+let editing;
 let privateAnswer;
 let publicSearchAnswer;
 let recorder;
@@ -165,7 +169,9 @@ async function notebookRequest(operation, expectedAccount = window.ADOSAzureSync
       cache: "no-store"
     });
     const body = await response.json();
-    if (!response.ok) throw new Error(body.error || `Notebook storage failed (HTTP ${response.status}).`);
+    if (!response.ok) {
+      throw Object.assign(new Error(body.error || `Notebook storage failed (HTTP ${response.status}).`), { reason: body.reason });
+    }
     if (window.ADOSAzureSync.accountId() !== account || accountRevision !== revision) throw new Error("The signed-in account changed.");
     if (!Array.isArray(body.notebooks)) throw new Error("Notebook storage returned an invalid response.");
     notebooks = body.notebooks;
@@ -242,6 +248,11 @@ function renderNotebooks() {
       const sourceElement = renderSource(source);
       if (sourceElement) details.append(sourceElement);
     }
+    const editButton = document.createElement("button");
+    editButton.type = "button";
+    editButton.className = "calendar-action-button secondary";
+    editButton.textContent = "Edit";
+    editButton.addEventListener("click", () => startEdit(notebook, entry));
     const remove = document.createElement("button");
     remove.type = "button";
     remove.className = "calendar-action-button secondary";
@@ -251,13 +262,14 @@ function renderNotebooks() {
       if (!confirm(`Delete "${entry.title}" from this notebook on all devices?`)) return;
       try {
         await notebookRequest({ action: "delete-entry", id: entry.id, notebookId: notebook.id }, account);
+        if (editing?.id === entry.id) stopEdit();
         setStatus("Deleted from Pal's Notes.");
       } catch (error) {
         console.error("Could not delete notebook entry.", error);
         setStatus(error.message);
       }
     });
-    row.append(details, remove);
+    row.append(details, editButton, remove);
     notebookEntries.append(row);
   }
 }
@@ -322,8 +334,70 @@ document.querySelector("#pal-delete-notebook").addEventListener("click", async (
     setStatus(error.message);
   }
 });
-document.querySelector("#pal-save-entry").addEventListener("click", async () => {
+function findEntry(notebookId, id) {
+  return notebooks.find((notebook) => notebook.id === notebookId)?.entries.find((entry) => entry.id === id);
+}
+
+// Editing borrows the note fields; the draft that was there before comes back when editing ends.
+function setEditing(next) {
+  editing = next;
+  saveEntryButton.textContent = editing ? "Update note" : "Save note to notebook";
+  cancelEditButton.classList.toggle("hidden", !editing);
+  entryConflict.classList.toggle("hidden", true);
+}
+
+function startEdit(notebook, entry) {
+  setEditing({
+    account: window.ADOSAzureSync?.accountId(), notebookId: notebook.id, id: entry.id,
+    baseUpdatedAt: entry.updatedAt || entry.createdAt,
+    draftTitle: editing ? editing.draftTitle : entryTitle.value,
+    draftText: editing ? editing.draftText : entryText.value
+  });
+  entryTitle.value = entry.title;
+  entryText.value = entry.text;
+  setStatus(`Editing "${entry.title}". Update note saves it on all devices.`);
+}
+
+function stopEdit() {
+  if (!editing) return;
+  entryTitle.value = editing.draftTitle;
+  entryText.value = editing.draftText;
+  setEditing(undefined);
+}
+
+async function updateEntry() {
+  const target = editing;
+  const title = entryTitle.value;
+  const text = entryText.value;
+  if (!title.trim() || !text.trim()) throw new Error("Enter a title and note.");
   try {
+    await notebookRequest({
+      action: "update-entry", id: target.id, notebookId: target.notebookId,
+      title: title.trim().slice(0, 200), text, baseUpdatedAt: target.baseUpdatedAt
+    }, target.account);
+  } catch (error) {
+    if (editing === target && ["entry-conflict", "entry-deleted"].includes(error.reason)) {
+      entryConflict.classList.toggle("hidden", false);
+    }
+    throw error;
+  }
+  if (editing !== target) return;
+  if (entryTitle.value === title && entryText.value === text) {
+    stopEdit();
+  } else {
+    // Typed more while saving: keep editing from the version just saved.
+    const saved = findEntry(target.notebookId, target.id);
+    if (saved) setEditing({ ...target, baseUpdatedAt: saved.updatedAt || saved.createdAt });
+  }
+  setStatus("Note updated and synced.");
+}
+
+saveEntryButton.addEventListener("click", async () => {
+  try {
+    if (editing) {
+      await updateEntry();
+      return;
+    }
     const title = entryTitle.value;
     const text = entryText.value;
     await saveNotebookEntry(title.trim(), text, []);
@@ -333,6 +407,51 @@ document.querySelector("#pal-save-entry").addEventListener("click", async () => 
     }
   } catch (error) {
     console.error("Could not save notebook note.", error);
+    setStatus(error.message);
+  }
+});
+
+cancelEditButton.addEventListener("click", () => {
+  stopEdit();
+  setStatus("Edit cancelled. The note was not changed.");
+});
+
+document.querySelector("#pal-conflict-reload").addEventListener("click", async () => {
+  const target = editing;
+  if (!target) return;
+  try {
+    await notebookRequest(undefined, target.account);
+    if (editing !== target) return;
+    const latest = findEntry(target.notebookId, target.id);
+    if (!latest) {
+      setEditing(undefined);
+      setStatus("This note was deleted on another device. Your text is still here; Save note to notebook keeps it.");
+      return;
+    }
+    setEditing({ ...target, baseUpdatedAt: latest.updatedAt || latest.createdAt });
+    entryTitle.value = latest.title;
+    entryText.value = latest.text;
+    setStatus("Loaded the latest version from your other device.");
+  } catch (error) {
+    console.error("Could not reload the note.", error);
+    setStatus(error.message);
+  }
+});
+
+document.querySelector("#pal-conflict-save-new").addEventListener("click", async () => {
+  const target = editing;
+  if (!target) return;
+  try {
+    const title = entryTitle.value.trim();
+    const text = entryText.value;
+    if (!title || !text.trim()) throw new Error("Enter a title and note.");
+    await notebookRequest({
+      action: "add-entry", id: crypto.randomUUID(), notebookId: target.notebookId, title: title.slice(0, 200), text, sources: []
+    }, target.account);
+    if (editing === target) stopEdit();
+    setStatus("Saved your version as a new note. The other device's version is unchanged.");
+  } catch (error) {
+    console.error("Could not save the note as new.", error);
     setStatus(error.message);
   }
 });
@@ -789,6 +908,7 @@ async function refreshAccount() {
     notebooks = [];
     history = [];
     lastSource = undefined;
+    setEditing(undefined);
     privateAnswer = undefined;
     publicSearchAnswer = undefined;
     noteInput.value = "";
