@@ -7,6 +7,8 @@ const MAX_ITEM_BYTES = 100_000;
 const MAX_STATE_BYTES = 900_000;
 const MAX_NOTEBOOKS = 30;
 const MAX_ENTRIES = 100;
+const MAX_HISTORY = 50;
+const ENTRY_ORIGINS = ["note", "pal-answer", "public-answer"];
 const idPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function validId(id) {
@@ -17,6 +19,27 @@ function validTitle(title) {
   return typeof title === "string" && !!title.trim() && title.length <= 200;
 }
 
+function validateSources(sources, label) {
+  if (!Array.isArray(sources) || sources.length > 10) throw new SyncError(400, `Invalid ${label} sources.`);
+  for (const source of sources) {
+    if (!source || typeof source !== "object" || Array.isArray(source) ||
+        Object.keys(source).some((key) => !["title", "text", "url"].includes(key)) ||
+        !validTitle(source.title) ||
+        (typeof source.text !== "string" && typeof source.url !== "string") ||
+        ("text" in source && (typeof source.text !== "string" || source.text.length > 5000)) ||
+        ("url" in source && (typeof source.url !== "string" || source.url.length > 2048))) {
+      throw new SyncError(400, `Invalid ${label} source.`);
+    }
+    if ("url" in source) {
+      let url;
+      try { url = new URL(source.url); } catch { throw new SyncError(400, `Invalid ${label} source URL.`); }
+      if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) {
+        throw new SyncError(400, `Invalid ${label} source URL.`);
+      }
+    }
+  }
+}
+
 function validateNotebookOperation(operation) {
   if (!operation || typeof operation !== "object" || Array.isArray(operation) || !validId(operation.id)) {
     throw new SyncError(400, "Invalid notebook operation.");
@@ -25,7 +48,7 @@ function validateNotebookOperation(operation) {
     "create-notebook": ["action", "id", "title"],
     "rename-notebook": ["action", "id", "title"],
     "delete-notebook": ["action", "id"],
-    "add-entry": ["action", "id", "notebookId", "title", "text", "sources"],
+    "add-entry": ["action", "id", "notebookId", "title", "text", "sources", "origin"],
     "delete-entry": ["action", "id", "notebookId"]
   };
   const allowed = Object.hasOwn(allowedByAction, operation.action) ? allowedByAction[operation.action] : undefined;
@@ -37,26 +60,39 @@ function validateNotebookOperation(operation) {
   if (operation.action !== "add-entry") return;
   if (typeof operation.text !== "string" || !operation.text.trim() ||
       !Array.isArray(operation.sources) || operation.sources.length > 10 ||
+      ("origin" in operation && !ENTRY_ORIGINS.includes(operation.origin)) ||
       Buffer.byteLength(JSON.stringify(operation), "utf8") > MAX_ITEM_BYTES) {
     throw new SyncError(400, "Invalid or oversized notebook entry.");
   }
-  for (const source of operation.sources) {
-    if (!source || typeof source !== "object" || Array.isArray(source) ||
-        Object.keys(source).some((key) => !["title", "text", "url"].includes(key)) ||
-        !validTitle(source.title) ||
-        (typeof source.text !== "string" && typeof source.url !== "string") ||
-        ("text" in source && (typeof source.text !== "string" || source.text.length > 5000)) ||
-        ("url" in source && (typeof source.url !== "string" || source.url.length > 2048))) {
-      throw new SyncError(400, "Invalid notebook source.");
-    }
-    if ("url" in source) {
-      let url;
-      try { url = new URL(source.url); } catch { throw new SyncError(400, "Invalid notebook source URL."); }
-      if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) {
-        throw new SyncError(400, "Invalid notebook source URL.");
-      }
-    }
+  validateSources(operation.sources, "notebook");
+}
+
+function validateHistoryOperation(operation) {
+  const allowedByAction = {
+    add: ["action", "id", "kind", "question", "answer", "sources"],
+    delete: ["action", "id"],
+    clear: ["action"]
+  };
+  const allowed = operation && typeof operation === "object" && !Array.isArray(operation) &&
+    Object.hasOwn(allowedByAction, operation.action) ? allowedByAction[operation.action] : undefined;
+  if (!allowed || Object.keys(operation).some((key) => !allowed.includes(key)) ||
+      (operation.action !== "clear" && !validId(operation.id))) {
+    throw new SyncError(400, "Invalid history operation.");
   }
+  if (operation.action !== "add") return;
+  if (!["private", "public"].includes(operation.kind) ||
+      typeof operation.question !== "string" || !operation.question.trim() || operation.question.length > 2000 ||
+      typeof operation.answer !== "string" || !operation.answer.trim() || operation.answer.length > 20_000 ||
+      Buffer.byteLength(JSON.stringify(operation), "utf8") > MAX_ITEM_BYTES) {
+    throw new SyncError(400, "Invalid or oversized history record.");
+  }
+  validateSources(operation.sources, "history");
+}
+
+function hasKeys(value, required, optional = []) {
+  return value && typeof value === "object" && !Array.isArray(value) &&
+    required.every((key) => Object.hasOwn(value, key)) &&
+    Object.keys(value).every((key) => required.includes(key) || optional.includes(key));
 }
 
 function validateOperation(operation) {
@@ -107,10 +143,11 @@ function validateBackup(backup) {
     notebookIds.add(notebook.id);
     const entryIds = new Set();
     for (const entry of notebook.entries) {
-      if (!objectWithKeys(entry, ["id", "title", "text", "sources", "createdAt"]) ||
+      if (!hasKeys(entry, ["id", "title", "text", "sources", "createdAt"], ["origin"]) ||
           !validTimestamp(entry.createdAt) || entryIds.has(entry.id)) invalid();
       validateNotebookOperation({ action: "add-entry", id: entry.id, notebookId: notebook.id,
-        title: entry.title, text: entry.text, sources: entry.sources });
+        title: entry.title, text: entry.text, sources: entry.sources,
+        ...(Object.hasOwn(entry, "origin") ? { origin: entry.origin } : {}) });
       entryIds.add(entry.id);
       totalEntries += 1;
     }
@@ -145,16 +182,27 @@ function createAssistantStore(container) {
     return backup;
   }
 
-  async function update(userId, mutate) {
+  async function readHistory(userId) {
+    const state = await load(userId);
+    return state?.history || [];
+  }
+
+  async function update(userId, mutate, { evictHistory = false } = {}) {
     for (let attempt = 0; attempt < 8; attempt += 1) {
       const state = await load(userId);
       const items = state ? structuredClone(state.items) : [];
       const notebooks = state?.notebooks ? structuredClone(state.notebooks) : [];
-      const result = mutate(items, notebooks);
+      const history = state?.history ? structuredClone(state.history) : [];
+      const result = mutate(items, notebooks, history);
       if (!result.changed) return result.value;
-      const next = { id: "assistant", userId, items, notebooks };
+      const next = { id: "assistant", userId, items, notebooks, history };
+      let size = Buffer.byteLength(JSON.stringify(next), "utf8");
+      // History is disposable: when it is the write, give up the oldest records rather than fail.
+      while (evictHistory && size > MAX_STATE_BYTES && history.length > 1) {
+        size -= Buffer.byteLength(JSON.stringify(history.pop()), "utf8") + 1;
+      }
       if (Buffer.byteLength(JSON.stringify(next), "utf8") > MAX_STATE_BYTES) {
-        throw new SyncError(413, "Assistant storage is full. Delete an item first.");
+        throw new SyncError(413, "Assistant storage is full. Delete an item or clear Pal history first.");
       }
       try {
         if (state) {
@@ -229,6 +277,7 @@ function createAssistantStore(container) {
         } else {
           if (existing) {
             if (existing.title !== operation.title || existing.text !== operation.text ||
+                existing.origin !== operation.origin ||
                 JSON.stringify(existing.sources) !== JSON.stringify(operation.sources)) {
               throw new SyncError(409, "Notebook entry already exists with different content.");
             }
@@ -239,7 +288,8 @@ function createAssistantStore(container) {
           }
           notebook.entries.push({
             id: operation.id, title: operation.title, text: operation.text,
-            sources: operation.sources, createdAt: new Date().toISOString()
+            sources: operation.sources, ...(operation.origin ? { origin: operation.origin } : {}),
+            createdAt: new Date().toISOString()
           });
         }
       }
@@ -275,7 +325,36 @@ function createAssistantStore(container) {
     });
   }
 
-  return { read, apply, readNotebooks, applyNotebook, readBackup, mergeBackup };
+  async function applyHistory(userId, operation) {
+    validateHistoryOperation(operation);
+    return update(userId, (_items, _notebooks, history) => {
+      if (operation.action === "clear") {
+        const changed = history.length > 0;
+        history.splice(0);
+        return { changed, value: history };
+      }
+      const index = history.findIndex((record) => record.id === operation.id);
+      if (operation.action === "delete") {
+        if (index < 0) return { changed: false, value: history };
+        history.splice(index, 1);
+        return { changed: true, value: history };
+      }
+      const { id, kind, question, answer, sources } = operation;
+      if (index >= 0) {
+        const existing = history[index];
+        if (existing.kind !== kind || existing.question !== question || existing.answer !== answer ||
+            JSON.stringify(existing.sources) !== JSON.stringify(sources)) {
+          throw new SyncError(409, "This history record already exists with different content.");
+        }
+        return { changed: false, value: history };
+      }
+      history.unshift({ id, kind, question, answer, sources, createdAt: new Date().toISOString() });
+      history.splice(MAX_HISTORY);
+      return { changed: true, value: history };
+    }, { evictHistory: operation.action === "add" });
+  }
+
+  return { read, apply, readNotebooks, applyNotebook, readBackup, mergeBackup, readHistory, applyHistory };
 }
 
 module.exports = { createAssistantStore };

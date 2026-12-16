@@ -158,3 +158,99 @@ test("invalid Pal backups do not write partial data", async () => {
   await assert.rejects(store.mergeBackup("one", backup), SyncError);
   assert.deepEqual(await store.readBackup("one"), { items: [], notebooks: [] });
 });
+
+const { randomUUID } = require("node:crypto");
+
+test("notebook entries keep their origin and reject unknown origins", async () => {
+  const store = createAssistantStore(container());
+  await store.applyNotebook("one", { action: "create-notebook", id: firstId, title: "Answers" });
+  const answer = { action: "add-entry", id: secondId, notebookId: firstId, title: "When?",
+    text: "Question: When?\n\nAnswer: Friday", sources: [{ title: "Clinic", text: "Friday at 3pm" }], origin: "pal-answer" };
+  await store.applyNotebook("one", answer);
+  await store.applyNotebook("one", answer);
+  await assert.rejects(store.applyNotebook("one", { ...answer, origin: "note" }), { status: 409 });
+  await assert.rejects(store.applyNotebook("one", { ...answer, id: randomUUID(), origin: "history" }), { status: 400 });
+  const plain = { action: "add-entry", id: randomUUID(), notebookId: firstId, title: "Plain", text: "Text", sources: [] };
+  await store.applyNotebook("one", plain);
+  const [{ entries }] = await store.readNotebooks("one");
+  assert.equal(entries[0].origin, "pal-answer");
+  assert.equal(Object.hasOwn(entries[1], "origin"), false);
+});
+
+test("backups carry entry origins and reject unknown ones", async () => {
+  const store = createAssistantStore(container());
+  const entry = { id: secondId, title: "Entry", text: "Answer", sources: [], origin: "public-answer",
+    createdAt: "2020-01-02T00:00:00.000Z" };
+  const backup = { items: [], notebooks: [{ id: firstId, title: "Book", entries: [entry] }] };
+  await assert.rejects(store.mergeBackup("one", { ...backup, notebooks: [{ ...backup.notebooks[0],
+    entries: [{ ...entry, origin: "bogus" }] }] }), { status: 400 });
+  assert.deepEqual(await store.mergeBackup("one", backup), { items: 0, notebooks: 1, entries: 1, skipped: 0 });
+  assert.equal((await store.readBackup("one")).notebooks[0].entries[0].origin, "public-answer");
+});
+
+function historyRecord(overrides = {}) {
+  return { action: "add", id: randomUUID(), kind: "private", question: "When is the dentist?",
+    answer: "Friday", sources: [{ title: "Clinic", text: "Friday at 3pm" }], ...overrides };
+}
+
+test("history keeps the newest 50 records, retries safely and stays out of backups", async () => {
+  const store = createAssistantStore(container());
+  const ids = [];
+  for (let index = 0; index < 55; index += 1) {
+    const record = historyRecord({ question: `Question ${index}` });
+    ids.push(record.id);
+    await store.applyHistory("one", record);
+  }
+  let history = await store.readHistory("one");
+  assert.equal(history.length, 50);
+  assert.equal(history[0].question, "Question 54");
+  assert.equal(history.at(-1).question, "Question 5");
+  assert.ok(Number.isFinite(Date.parse(history[0].createdAt)));
+  const retry = historyRecord({ id: ids.at(-1), question: "Question 54" });
+  await store.applyHistory("one", retry);
+  await assert.rejects(store.applyHistory("one", { ...retry, answer: "Different" }), { status: 409 });
+  assert.equal((await store.readHistory("one")).length, 50);
+  assert.deepEqual(Object.keys(await store.readBackup("one")).sort(), ["items", "notebooks"]);
+  await store.applyHistory("one", { action: "delete", id: ids.at(-1) });
+  history = await store.readHistory("one");
+  assert.equal(history.length, 49);
+  assert.equal(history[0].question, "Question 53");
+  assert.deepEqual(await store.readHistory("two"), []);
+  await store.applyHistory("one", { action: "clear" });
+  assert.deepEqual(await store.readHistory("one"), []);
+});
+
+test("history validation rejects malformed records", async () => {
+  const store = createAssistantStore(container());
+  for (const invalid of [
+    historyRecord({ kind: "chat" }),
+    historyRecord({ question: "" }),
+    historyRecord({ answer: "x".repeat(20_001) }),
+    historyRecord({ extra: true }),
+    historyRecord({ id: "not-a-uuid" }),
+    historyRecord({ sources: [{ title: "Unsafe", url: "javascript:alert(1)" }] }),
+    { action: "clear", id: firstId },
+    { action: "replace" }
+  ]) {
+    await assert.rejects(store.applyHistory("one", invalid), { status: 400 });
+  }
+});
+
+test("history gives up its oldest records when storage is full, and other writes never evict it", async () => {
+  const store = createAssistantStore(container());
+  for (let index = 0; index < 8; index += 1) {
+    await store.apply("one", { action: "add", id: randomUUID(), kind: "material", title: `Big ${index}`, text: "m".repeat(99_000) });
+  }
+  for (let index = 0; index < 10; index += 1) {
+    await store.applyHistory("one", historyRecord({ question: `Q${index}`, answer: "a".repeat(19_000) }));
+  }
+  const history = await store.readHistory("one");
+  assert.ok(history.length < 10 && history.length > 0, `history trimmed to ${history.length}`);
+  assert.equal(history[0].question, "Q9");
+  await assert.rejects(
+    store.apply("one", { action: "add", id: randomUUID(), kind: "material", title: "Too big", text: "m".repeat(99_000) }),
+    { status: 413 }
+  );
+  assert.deepEqual((await store.readHistory("one")).map((record) => record.question),
+    history.map((record) => record.question));
+});

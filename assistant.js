@@ -21,11 +21,13 @@ const notebookSelects = [
   notebookSelect,
   document.querySelector("#assistant-note-notebook-select"),
   document.querySelector("#assistant-notebook-select"),
-  document.querySelector("#assistant-public-notebook-select")
+  document.querySelector("#assistant-public-notebook-select"),
+  document.querySelector("#assistant-history-notebook-select")
 ];
 const notebookEntries = document.querySelector("#pal-notebook-entries");
 const entryTitle = document.querySelector("#pal-entry-title");
 const entryText = document.querySelector("#pal-entry-text");
+const historyElement = document.querySelector("#pal-history");
 const worker = new Worker("./assistant-worker.js", { type: "module" });
 pdfjs.GlobalWorkerOptions.workerSrc = "./assistant-runtime/pdf.worker.min.mjs";
 let items = [];
@@ -34,7 +36,9 @@ let currentAccount = "";
 let accountRevision = 0;
 let itemQueue = Promise.resolve();
 let notebookQueue = Promise.resolve();
-let lastQuestion = "";
+let history = [];
+let historyQueue = Promise.resolve();
+let lastSource;
 let privateAnswer;
 let publicSearchAnswer;
 let recorder;
@@ -172,6 +176,34 @@ async function notebookRequest(operation, expectedAccount = window.ADOSAzureSync
   return result;
 }
 
+function entryOrigin(entry) {
+  if (entry.origin) return entry.origin;
+  // Entries saved before origins existed stored answers as "Question: … Answer: …" with their sources.
+  if (entry.text.startsWith("Question: ") && entry.sources?.length) {
+    return entry.sources.some((source) => source.url) ? "public-answer" : "pal-answer";
+  }
+  return "note";
+}
+
+function renderSource(source) {
+  const element = document.createElement("p");
+  if (source.url) {
+    let url;
+    try { url = new URL(source.url); } catch { return undefined; }
+    if (!["http:", "https:"].includes(url.protocol)) return undefined;
+    const link = document.createElement("a");
+    link.href = url.href;
+    link.textContent = source.title;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    element.append(link);
+  } else {
+    element.textContent = `Source: ${source.title}\n${source.text}`;
+    element.style.whiteSpace = "pre-wrap";
+  }
+  return element;
+}
+
 function renderNotebooks() {
   const selected = notebookSelect.value;
   for (const select of notebookSelects) {
@@ -202,27 +234,13 @@ function renderNotebooks() {
     row.className = "assistant-item";
     const details = document.createElement("details");
     const summary = document.createElement("summary");
-    summary.textContent = entry.title;
+    summary.textContent = entryOrigin(entry) === "note" ? entry.title : `Saved answer: ${entry.title}`;
     const text = document.createElement("pre");
     text.textContent = entry.text;
     details.append(summary, text);
     for (const source of entry.sources) {
-      const sourceElement = document.createElement("p");
-      if (source.url) {
-        const url = new URL(source.url);
-        if (["http:", "https:"].includes(url.protocol)) {
-          const link = document.createElement("a");
-          link.href = url.href;
-          link.textContent = source.title;
-          link.target = "_blank";
-          link.rel = "noopener noreferrer";
-          sourceElement.append(link);
-        }
-      } else {
-        sourceElement.textContent = `Source: ${source.title}\n${source.text}`;
-        sourceElement.style.whiteSpace = "pre-wrap";
-      }
-      details.append(sourceElement);
+      const sourceElement = renderSource(source);
+      if (sourceElement) details.append(sourceElement);
     }
     const remove = document.createElement("button");
     remove.type = "button";
@@ -244,11 +262,15 @@ function renderNotebooks() {
   }
 }
 
-async function saveNotebookEntry(title, text, sources, account = window.ADOSAzureSync?.accountId()) {
+// origin is omitted for plain notes: the server treats a missing origin as "note".
+async function saveNotebookEntry(title, text, sources, account = window.ADOSAzureSync?.accountId(), origin = undefined) {
   const notebookId = notebookSelect.value;
   if (!notebookId) throw new Error("Create or select a notebook first.");
   if (!title.trim() || !text.trim()) throw new Error("Enter a title and note.");
-  await notebookRequest({ action: "add-entry", id: crypto.randomUUID(), notebookId, title: title.slice(0, 200), text, sources }, account);
+  await notebookRequest({
+    action: "add-entry", id: crypto.randomUUID(), notebookId, title: title.slice(0, 200), text, sources,
+    ...(origin ? { origin } : {})
+  }, account);
   setStatus("Saved to Pal's Notes and synced to your Azure account.");
 }
 
@@ -324,22 +346,129 @@ async function save(kind, title, text, account = window.ADOSAzureSync?.accountId
   setStatus("Saved and synced to your Azure account.");
 }
 
+const STOPWORDS = new Set(("the and for are was were what when where which who whom whose why how does did " +
+  "has have had having with from that this these those there their theirs they them then than into onto about " +
+  "after before your yours you our ours out not can could would should will shall may might must its also just " +
+  "only over under again more most some any all each both very too here been being doing done get got").split(" "));
+
 function searchExcerpts(question) {
-  const terms = new Set((`${lastQuestion} ${question}`.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) || []));
+  const terms = [...new Set((question.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) || []))]
+    .filter((term) => !STOPWORDS.has(term));
+  if (!terms.length) return [];
+  const needed = Math.ceil(terms.length / 2);
+  // Saved answers are never search input: they repeat the question's words and would outrank their own source.
+  const notes = notebooks.flatMap((notebook) => notebook.entries
+    .filter((entry) => entryOrigin(entry) === "note")
+    .map((entry) => ({ title: `${notebook.title}: ${entry.title}`, text: entry.text, rank: 1 })));
   const found = [];
-  const savedEntries = notebooks.flatMap((notebook) => notebook.entries.map((entry) => ({
-    title: `${notebook.title}: ${entry.title}`, text: entry.text
-  })));
-  for (const item of [...items, ...savedEntries]) {
+  for (const item of [...items.map(({ title, text }) => ({ title, text, rank: 0 })), ...notes]) {
     for (let offset = 0; offset < item.text.length; offset += 900) {
       const text = item.text.slice(offset, offset + 1100);
       const lower = text.toLowerCase();
-      const score = [...terms].filter((term) => lower.includes(term)).length;
-      if (score) found.push({ title: item.title, text, score });
+      const score = terms.filter((term) => lower.includes(term)).length;
+      if (score >= needed) found.push({ title: item.title, text, score, rank: item.rank });
     }
   }
-  return found.sort((a, b) => b.score - a.score).slice(0, 4);
+  return found.sort((a, b) => b.score - a.score || a.rank - b.rank).slice(0, 4);
 }
+
+async function historyRequest(operation, expectedAccount = window.ADOSAzureSync?.accountId()) {
+  const revision = accountRevision;
+  const execute = async () => {
+    const account = window.ADOSAzureSync?.accountId();
+    if (!account) throw new Error("Sign in to task sync to use Pal history.");
+    if (account !== expectedAccount || accountRevision !== revision) throw new Error("The signed-in account changed.");
+    const token = await window.ADOSAzureSync.accessToken();
+    if (window.ADOSAzureSync.accountId() !== account || accountRevision !== revision) throw new Error("The signed-in account changed.");
+    const response = await fetch(`${apiUrl}/history`, {
+      method: operation ? "POST" : "GET",
+      headers: operation ? { Authorization: `Bearer ${token}`, "Content-Type": "application/json" } : { Authorization: `Bearer ${token}` },
+      body: operation ? JSON.stringify(operation) : undefined,
+      cache: "no-store"
+    });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(body.error || `History storage failed (HTTP ${response.status}).`);
+    if (window.ADOSAzureSync.accountId() !== account || accountRevision !== revision) throw new Error("The signed-in account changed.");
+    if (!Array.isArray(body.history)) throw new Error("History storage returned an invalid response.");
+    history = body.history;
+    renderHistory();
+  };
+  const result = historyQueue.then(execute);
+  historyQueue = result.then(() => undefined, () => undefined);
+  return result;
+}
+
+async function addHistory(record, account) {
+  try {
+    await historyRequest({ action: "add", id: crypto.randomUUID(), ...record }, account);
+  } catch (error) {
+    console.error("Could not add to Pal history.", error);
+    setStatus(`The answer is ready, but it was not added to history: ${error.message}`);
+  }
+}
+
+function renderHistory(message) {
+  historyElement.replaceChildren();
+  if (message || !history.length) {
+    historyElement.textContent = message || "No questions yet. Answers from Ask Pal and public search appear here.";
+    return;
+  }
+  for (const record of history) {
+    const row = document.createElement("div");
+    row.className = "assistant-item";
+    const details = document.createElement("details");
+    const summary = document.createElement("summary");
+    summary.textContent = `${record.kind === "public" ? "Web" : "Pal"}: ${record.question}`;
+    const answer = document.createElement("p");
+    answer.textContent = record.answer;
+    answer.style.whiteSpace = "pre-wrap";
+    details.append(summary, answer);
+    for (const source of record.sources) {
+      const sourceElement = renderSource(source);
+      if (sourceElement) details.append(sourceElement);
+    }
+    const saveButton = document.createElement("button");
+    saveButton.type = "button";
+    saveButton.className = "calendar-action-button secondary";
+    saveButton.textContent = "Save to notebook";
+    saveButton.addEventListener("click", async () => {
+      try {
+        await saveNotebookEntry(record.question, `Question: ${record.question}\n\nAnswer: ${record.answer}`,
+          record.sources, window.ADOSAzureSync?.accountId(), record.kind === "public" ? "public-answer" : "pal-answer");
+      } catch (error) {
+        console.error("Could not save history to a notebook.", error);
+        setStatus(error.message);
+      }
+    });
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "calendar-action-button secondary";
+    remove.textContent = "Delete";
+    remove.addEventListener("click", async () => {
+      try {
+        await historyRequest({ action: "delete", id: record.id });
+        setStatus("Removed from Pal history.");
+      } catch (error) {
+        console.error("Could not delete history.", error);
+        setStatus(error.message);
+      }
+    });
+    row.append(details, saveButton, remove);
+    historyElement.append(row);
+  }
+}
+
+document.querySelector("#pal-clear-history").addEventListener("click", async () => {
+  if (!history.length) { setStatus("Pal history is already empty."); return; }
+  if (!confirm("Clear Pal history on all devices? Notebook entries are kept.")) return;
+  try {
+    await historyRequest({ action: "clear" });
+    setStatus("Pal history cleared.");
+  } catch (error) {
+    console.error("Could not clear history.", error);
+    setStatus(error.message);
+  }
+});
 
 async function ocr(image) {
   const engine = await createWorker("eng", 1, {
@@ -416,15 +545,15 @@ document.querySelector("#assistant-save-note-notebook").addEventListener("click"
   }
 });
 
-for (const [selector, getAnswer] of [
-  ["#assistant-save-answer-notebook", () => privateAnswer],
-  ["#assistant-save-public-notebook", () => publicSearchAnswer]
+for (const [selector, getAnswer, origin] of [
+  ["#assistant-save-answer-notebook", () => privateAnswer, "pal-answer"],
+  ["#assistant-save-public-notebook", () => publicSearchAnswer, "public-answer"]
 ]) {
   document.querySelector(selector).addEventListener("click", async () => {
     try {
       const answer = getAnswer();
       if (!answer) throw new Error("Generate an answer before saving it to a notebook.");
-      await saveNotebookEntry(answer.title, answer.text, answer.sources, answer.account);
+      await saveNotebookEntry(answer.title, answer.text, answer.sources, answer.account, origin);
     } catch (error) {
       console.error("Could not save Pal's answer.", error);
       setStatus(error.message);
@@ -449,16 +578,22 @@ fileInput.addEventListener("change", async () => {
   }
 });
 
-document.querySelector("#assistant-ask").addEventListener("click", async () => {
+async function askPal(followUp) {
   try {
     if (!window.ADOSAzureSync?.accountId()) throw new Error("Sign in to task sync before using the helper.");
     const question = questionInput.value.trim();
     if (!question) throw new Error("Enter a question first.");
-    const excerpts = searchExcerpts(question);
-    if (!excerpts.length) throw new Error("No matching notes or materials found. Try different words.");
-    setStatus("Preparing a local answer; the first model download may be large…");
     const account = window.ADOSAzureSync.accountId();
     const revision = accountRevision;
+    let excerpts = searchExcerpts(question);
+    if (followUp) {
+      // A follow-up keeps the previous answer's source excerpt in play; the previous answer itself is never input.
+      if (!lastSource || lastSource.account !== account) throw new Error("Ask a question first, then ask a follow-up about its source.");
+      excerpts = [{ title: lastSource.title, text: lastSource.text },
+        ...excerpts.filter((excerpt) => excerpt.text !== lastSource.text)].slice(0, 4);
+    }
+    if (!excerpts.length) throw new Error("No matching notes or materials found. Try different words.");
+    setStatus("Preparing a local answer; the first model download may be large…");
     const result = await localAI("answer", {
       question,
       excerpts: excerpts.map((entry) => entry.text)
@@ -478,17 +613,22 @@ document.querySelector("#assistant-ask").addEventListener("click", async () => {
       source.append(heading, text);
       answerElement.append(source);
     }
+    const source = excerpts[result.index];
     privateAnswer = {
       account, title: question, text: `Question: ${question}\n\nAnswer: ${result.answer}`,
-      sources: [{ title: excerpts[result.index].title.slice(0, 200), text: excerpts[result.index].text }]
+      sources: [{ title: source.title.slice(0, 200), text: source.text }]
     };
-    lastQuestion = question;
+    lastSource = { account, title: source.title, text: source.text };
     setStatus("Answer generated on this device. Check the source excerpts.");
+    await addHistory({ kind: "private", question, answer: result.answer, sources: privateAnswer.sources }, account);
   } catch (error) {
     console.error("Could not answer question.", error);
     setStatus(error.message);
   }
-});
+}
+
+document.querySelector("#assistant-ask").addEventListener("click", () => askPal(false));
+document.querySelector("#assistant-ask-follow-up").addEventListener("click", () => askPal(true));
 
 document.querySelector("#assistant-public-search").addEventListener("click", async () => {
   try {
@@ -534,10 +674,12 @@ document.querySelector("#assistant-public-search").addEventListener("click", asy
     publicAnswer.append(list);
     publicSearchAnswer = {
       account, title: query, text: `Question: ${query}\n\nAnswer: ${result.answer}`,
-      sources: result.sources.filter((source) => typeof source.title === "string" && typeof source.url === "string")
+      sources: result.sources.filter((source) => typeof source.title === "string" && source.title.trim() &&
+          typeof source.url === "string" && /^https?:\/\//i.test(source.url))
         .slice(0, 10).map((source) => ({ title: source.title.slice(0, 200), url: source.url }))
     };
     setStatus("Public search complete. Check the linked sources.");
+    await addHistory({ kind: "public", question: query, answer: result.answer, sources: publicSearchAnswer.sources }, account);
   } catch (error) {
     console.error("Could not search the public web.", error);
     setStatus(error.message);
@@ -645,7 +787,8 @@ async function refreshAccount() {
     currentAccount = account;
     items = [];
     notebooks = [];
-    lastQuestion = "";
+    history = [];
+    lastSource = undefined;
     privateAnswer = undefined;
     publicSearchAnswer = undefined;
     noteInput.value = "";
@@ -658,6 +801,7 @@ async function refreshAccount() {
     entryText.value = "";
     renderItems();
     renderNotebooks();
+    renderHistory();
   }
   if (!account) {
     setStatus("Sign in to task sync to use your helper.");
@@ -670,6 +814,14 @@ async function refreshAccount() {
   } catch (error) {
     console.error("Could not load assistant storage.", error);
     setStatus(error.message);
+    return;
+  }
+  // History is optional: if it cannot load, notes and notebooks still work.
+  try {
+    await historyRequest(undefined, account);
+  } catch (error) {
+    console.error("Could not load Pal history.", error);
+    if (window.ADOSAzureSync?.accountId() === account) renderHistory(`History is unavailable: ${error.message}`);
   }
 }
 
@@ -689,4 +841,5 @@ for (const [button, showMaterials] of [[helperButton, false], [materialsButton, 
   });
 }
 renderNotebooks();
+renderHistory();
 void refreshAccount();
