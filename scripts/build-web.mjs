@@ -1,4 +1,5 @@
-import { copyFile, mkdir, readdir, rm } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { copyFile, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
@@ -113,3 +114,17 @@ await build({
   target: "es2020",
   minify: true
 });
+
+// A new cache name for every app shell change, so returning visitors never keep stale files.
+const shellHash = createHash("sha256");
+const shellFiles = (await readdir(outputDirectory, { withFileTypes: true }))
+  .filter((entry) => entry.isFile() && entry.name !== "service-worker.js")
+  .map((entry) => entry.name)
+  .sort();
+for (const file of shellFiles) {
+  shellHash.update(file).update("\0").update(await readFile(resolve(outputDirectory, file))).update("\0");
+}
+const workerPath = resolve(outputDirectory, "service-worker.js");
+const worker = await readFile(workerPath, "utf8");
+if (!worker.includes("__BUILD_HASH__")) throw new Error("service-worker.js is missing the __BUILD_HASH__ cache placeholder.");
+await writeFile(workerPath, worker.replaceAll("__BUILD_HASH__", shellHash.digest("hex").slice(0, 16)));
