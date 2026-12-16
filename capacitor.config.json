@@ -9,6 +9,15 @@
     },
     "CapacitorHttp": {
       "enabled": true
+    },
+    "BiometricAuth": {
+      "showWarning": false,
+      "allowLoginTitle": "Biometric Login",
+      "allowLoginSubtitle": "Log in with biometric authentication",
+      "errorTitle": "Authentication Failed",
+      "errorSubtitle": "Could not authenticate you",
+      "goToSettingsTitle": "Enable Biometrics",
+      "goToSettingsSubtitle": "Go to settings to enable biometric authentication"
     }
   }
 }

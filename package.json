@@ -11,9 +11,10 @@
     "build:web": "npm run typecheck && node scripts/build-web.mjs",
     "typecheck": "tsc --noEmit",
     "android:sync": "npm run build:web && cap sync android",
-    "android:debug": "npm run android:sync && cd android && ./gradlew assembleDebug"
+    "android:debug": "node scripts/android-debug.mjs"
   },
   "dependencies": {
+    "@aparajita/capacitor-biometric-auth": "^10.0.0",
     "@azure/msal-browser": "^5.31.0",
     "@capacitor-community/generic-oauth2": "^7.1.0",
     "@capacitor/android": "^8.0.0",
