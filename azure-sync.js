@@ -26,6 +26,9 @@ let syncTimer;
 let conflict = false;
 let reconnectPromise;
 let retryDelay = 5_000;
+// No automatic sync runs before nextAttemptAt (backoff), or at all while blocked (needs the user).
+let nextAttemptAt = 0;
+let blocked = false;
 
 class ReauthenticationRequired extends Error {}
 class RetryableSyncError extends Error {}
@@ -82,7 +85,12 @@ async function apiRequest(token, body) {
     if (error instanceof TypeError) throw new RetryableSyncError("The task sync response was interrupted.", { cause: error });
     throw error;
   }
-  if (!response.ok) throw new Error(payload.error || `Task sync failed (HTTP ${response.status}).`);
+  if (!response.ok) {
+    const message = payload.error || `Task sync failed (HTTP ${response.status}).`;
+    // 409 is usually "busy, try again"; out-of-sequence is the one 409 that retrying cannot fix.
+    if (response.status === 409 && payload.reason !== "out-of-sequence") throw new RetryableSyncError(message);
+    throw new Error(message);
+  }
   if (!Array.isArray(payload.tasks)) throw new Error("Task sync returned an invalid response.");
   return payload;
 }
@@ -119,12 +127,12 @@ async function synchronize(recover = false) {
       ? { deviceId: request.deviceId, operations: request.batch }
       : undefined);
     if (accountId !== expectedAccount || generation !== expectedGeneration) return;
-    if (!request.batch.length && response.accountId !== expectedAccount) throw new Error("The signed-in account changed during synchronization.");
+    if (!request.batch.length && response.accountId !== expectedAccount) throw new RetryableSyncError("The signed-in account changed during synchronization.");
     await store.flush();
     await store.withLock(() => {
       if (accountId !== expectedAccount || generation !== expectedGeneration) return;
       const record = store.read(expectedAccount);
-      if (record.journal.deviceId !== request.deviceId) throw new Error("The task sync journal changed during synchronization.");
+      if (record.journal.deviceId !== request.deviceId) throw new RetryableSyncError("The task sync journal changed during synchronization.");
       record.journal = captureChanges(record.journal, record.tasks);
       let conflicts = [];
       if (request.batch.length) {
@@ -188,16 +196,34 @@ function syncFailed(error, expectedAccount, expectedGeneration) {
     webAccount = null;
     showSignedIn(false);
   }
-  setStatus(`${error.message || "Task synchronization failed."} Your tasks remain on this device.${error instanceof RetryableSyncError ? " Retrying automatically." : ""}`);
-  if (error instanceof RetryableSyncError) {
+  const retryable = error instanceof RetryableSyncError;
+  // Anything not retryable, not a sign-out and not a task conflict (which has its own button) needs the user.
+  if (!retryable && !(error instanceof ReauthenticationRequired) && !conflict) blocked = true;
+  setStatus(`${error.message || "Task synchronization failed."} Your tasks remain on this device.${
+    retryable ? " Retrying automatically." : blocked ? " Sync is paused until you select Sync now." : ""}`);
+  if (retryable) {
     const delay = retryDelay;
     retryDelay = Math.min(retryDelay * 2, 60_000);
+    nextAttemptAt = Date.now() + delay;
     scheduleSync(delay);
   }
 }
 
+function syncSucceeded() {
+  retryDelay = 5_000;
+  nextAttemptAt = 0;
+  blocked = false;
+}
+
+function retryNow() {
+  blocked = false;
+  nextAttemptAt = 0;
+  scheduleSync(0);
+}
+
 function scheduleSync(delay = 800) {
-  if (conflict || (!accountId && !canReconnect())) return;
+  if (conflict || blocked || (!accountId && !canReconnect())) return;
+  delay = Math.max(delay, nextAttemptAt - Date.now());
   clearTimeout(syncTimer);
   syncTimer = setTimeout(() => {
     if (!accountId) {
@@ -211,7 +237,7 @@ function scheduleSync(delay = 800) {
     }
     const expectedAccount = accountId;
     const expectedGeneration = generation;
-    void synchronize().then(() => { if (generation === expectedGeneration) retryDelay = 5_000; })
+    void synchronize().then(() => { if (generation === expectedGeneration) syncSucceeded(); })
       .catch((error) => syncFailed(error, expectedAccount, expectedGeneration));
   }, delay);
 }
@@ -248,7 +274,7 @@ async function connect() {
   });
   if (generation !== expectedGeneration) return;
   accountId = remote.accountId;
-  retryDelay = 5_000;
+  syncSucceeded();
   conflict = false;
   recoverButton.hidden = true;
   showSignedIn(true);
@@ -282,7 +308,10 @@ async function signIn() {
   } catch (error) {
     console.error("Azure sign-in failed.", error);
     setStatus(`${error.message || "Azure sign-in failed."}${error instanceof RetryableSyncError && canReconnect() ? " Retrying automatically." : ""}`);
-    if (error instanceof RetryableSyncError) scheduleSync(retryDelay);
+    if (error instanceof RetryableSyncError) {
+      nextAttemptAt = Date.now() + retryDelay;
+      scheduleSync(retryDelay);
+    }
   } finally {
     signInButton.disabled = false;
   }
@@ -303,6 +332,7 @@ async function signOut() {
   const signedOutAccount = webAccount;
   webAccount = null;
   conflict = false;
+  syncSucceeded();
   recoverButton.hidden = true;
   clearTimeout(syncTimer);
   showSignedIn(false);
@@ -345,13 +375,16 @@ async function initialize() {
     console.error("Could not restore Azure task sync.", error);
     showSignedIn(false);
     setStatus(`${error.message || "Could not restore Azure task sync."}${error instanceof RetryableSyncError && canReconnect() ? " Retrying automatically." : ""}`);
-    if (error instanceof RetryableSyncError) scheduleSync(retryDelay);
+    if (error instanceof RetryableSyncError) {
+      nextAttemptAt = Date.now() + retryDelay;
+      scheduleSync(retryDelay);
+    }
   }
 }
 
 signInButton.addEventListener("click", () => void signIn());
 signOutButton.addEventListener("click", () => void signOut());
-syncButton.addEventListener("click", () => scheduleSync(0));
+syncButton.addEventListener("click", () => retryNow());
 recoverButton.addEventListener("click", () => {
   recoverButton.disabled = true;
   void synchronize(true).catch((error) => {

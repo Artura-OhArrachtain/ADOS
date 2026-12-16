@@ -12,7 +12,8 @@ They assert today's behaviour, so each fix PR should flip its repro into a real 
 or `azure-backend/test/`. They live in `docs/` so CI does not run them.
 
 **Fixed on `review/loops-and-spec`:** #1 and #2 (their repros moved into `scripts/pal-notes.test.mjs`
-as regression tests), #14, and the repo hygiene items except commit history. See SPEC § Status.
+as regression tests), #3 except head-of-journal blocking, #14, and the repo hygiene items except
+commit history. See SPEC § Status.
 
 **Evidence key:** ✅ reproduced by a test · 📖 from reading the code (line numbers given).
 
@@ -65,7 +66,9 @@ operation at the head of the journal also blocks every operation behind it.
 `scheduleSync(0)` also calls `clearTimeout(syncTimer)` (`:201`), which discards a pending backoff.
 
 I wrote a repro for this, but the stubbed build of `azure-sync.js` did not run in this session, so
-this one stays 📖. **Fix:** SPEC L2/L3.
+this one stays 📖. **Fix:** SPEC L2/L3. **Update:** the existing `azure-sync.test.mjs` harness reproduces
+it without a build; four tests there fail on the old code and pass with the L2/L3 fix. The
+head-of-journal blocking is still open (SPEC § Status).
 
 ### 4. Google Calendar fights itself across time zones ✅
 

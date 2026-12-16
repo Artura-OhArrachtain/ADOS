@@ -82,7 +82,9 @@ async function handler(request, context) {
     }
     return { jsonBody: await taskStore.apply(userId, body.deviceId, body.operations) };
   } catch (error) {
-    if (error instanceof SyncError) return { status: error.status, jsonBody: { error: error.message } };
+    if (error instanceof SyncError) {
+      return { status: error.status, jsonBody: { error: error.message, ...(error.reason ? { reason: error.reason } : {}) } };
+    }
     context.error("Task synchronization failed.", error);
     return { status: 500, jsonBody: { error: "Task synchronization failed. Your tasks remain on this device." } };
   }

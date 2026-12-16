@@ -31,6 +31,15 @@ On branch `review/loops-and-spec` (local, not pushed):
   return 409 and deleted entries 404, each with a `reason` the client reads. The route passes
   `reason` through, but `functions.js` has no tests, so that one line is covered only by reading.
   Same deploy order: the current backend rejects `update-entry` (400) and the edit shows that error.
+- **L2 (without dead letters) and L3 done.** Retryable errors (network, 429, 5xx, a busy 409, two
+  local races) back off 5 s → 60 s from a single `nextAttemptAt` that timers and events cannot
+  shorten. Sign-in expiry keeps its sign-out path; task conflicts keep Keep both versions. Every
+  other failure pauses automatic sync until Sync now. The server tags out-of-sequence 409s with
+  `reason: "out-of-sequence"`; until it is deployed, those 409s are retried with backoff.
+  **Not done: poison dead letters.** A task change the server rejects now pauses sync with the
+  server's message instead of retrying every minute, but it still blocks later changes. Setting
+  it aside means renumbering later journal operations and reverting that change locally, so it
+  waits for a decision on what "Keep a local copy" should mean.
 
 ## Phase 0 · Repo hygiene
 
