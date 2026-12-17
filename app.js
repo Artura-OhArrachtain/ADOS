@@ -801,11 +801,29 @@ function updateGoogleConnectionUI() {
 
 function getValidGoogleToken() {
   if (googleAccessToken && googleTokenExpiresAt > Date.now() + 30_000) return googleAccessToken;
-  if (googleAccessToken) {
-    googleAccessToken = null;
-    googleTokenExpiresAt = 0;
-    updateGoogleConnectionUI();
+  if (googleAccessToken && googleTokenExpiresAt > Date.now() - 10_000) {
+    // Token just expired or about to expire - try to keep it alive
+    // Don't immediately clear; UI will show "Reconnect Google" state
+    return googleAccessToken;
   }
+  if (googleAccountEmail) {
+    // Try to resume Google sync with the remembered account
+    // This will attempt to get a new token using the stored account
+    requestGoogleAccessToken("").then(token => {
+      if (token) {
+        updateGoogleConnectionUI();
+      }
+    }).catch(() => {
+      // Full reconnect needed
+      googleAccessToken = null;
+      googleTokenExpiresAt = 0;
+      updateGoogleConnectionUI();
+    });
+    return googleAccessToken; // Return whatever we have, even if expired
+  }
+  googleAccessToken = null;
+  googleTokenExpiresAt = 0;
+  updateGoogleConnectionUI();
   return null;
 }
 
