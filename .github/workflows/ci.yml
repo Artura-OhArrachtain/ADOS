@@ -21,6 +21,7 @@ jobs:
           cache-dependency-path: |
             package-lock.json
             azure-backend/package-lock.json
+      - run: node scripts/check-file-sizes.mjs
       - uses: actions/setup-java@v4
         with:
           distribution: temurin

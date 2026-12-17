@@ -29,12 +29,20 @@ function createClient({ response, oauthResult, initialRecord, timers = { setTime
     withLock: async (callback) => callback(),
     activate(value) { record = structuredClone(value); }
   };
+  const intervals = [];
+  const windowListeners = {};
+  const documentListeners = {};
   const document = {
     querySelector(selector) {
-      if (!elements.has(selector)) elements.set(selector, { addEventListener() {}, hidden: false, disabled: false, textContent: "" });
+      if (!elements.has(selector)) {
+        elements.set(selector, {
+          listeners: {}, hidden: false, disabled: false, textContent: "",
+          addEventListener(type, handler) { this.listeners[type] = handler; }
+        });
+      }
       return elements.get(selector);
     },
-    addEventListener() {}
+    addEventListener(type, handler) { documentListeners[type] = handler; }
   };
   const context = vm.createContext({
     Capacitor: { isNativePlatform: () => native },
@@ -47,7 +55,9 @@ function createClient({ response, oauthResult, initialRecord, timers = { setTime
       async acquireTokenSilent() { return { accessToken: "token" }; }
     },
     applyPending, captureChanges, mergeInitialTasks, recoverConflicts, TaskConflictError,
-    document, window: { ADOSAccountStore: store, location: { origin: "https://example.test" }, addEventListener() {}, dispatchEvent() {}, setInterval() {} },
+    document, window: { ADOSAccountStore: store, location: { origin: "https://example.test" },
+      addEventListener(type, handler) { windowListeners[type] = handler; }, dispatchEvent() {},
+      setInterval(handler) { intervals.push(handler); } },
     navigator: { locks: { request: async (_name, callback) => callback() } },
     fetch: fetchImpl || (async () => ({ ok: true, json: async () => response })),
     crypto: { randomUUID: () => deviceId },
@@ -55,7 +65,7 @@ function createClient({ response, oauthResult, initialRecord, timers = { setTime
     setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout
   });
   vm.runInContext(source, context);
-  return { context, elements, writes, record: () => structuredClone(record) };
+  return { context, elements, writes, intervals, windowListeners, documentListeners, record: () => structuredClone(record) };
 }
 
 function fakeTimers() {
@@ -254,4 +264,106 @@ test("user recovery keeps both versions of a conflicting same-field edit", async
   assert.deepEqual(recovered.tasks.map(({ title }) => title).sort(), ["local", "remote"]);
   assert.equal(recovered.journal.operations[0].type, "create");
   vm.runInContext("clearTimeout(syncTimer)", client.context);
+});
+
+// Fires every automatic trigger the app has: the minute timer, coming online, focus and a task edit.
+async function fireAutomaticTriggers(client, timers) {
+  client.intervals[0]();
+  client.windowListeners.online();
+  client.documentListeners.visibilitychange();
+  client.windowListeners["ados:tasks-changed"]();
+  while (timers.pending.size) await timers.runNext();
+}
+
+test("a permanent connect failure is tried once, not on every timer tick or event", async () => {
+  const timers = fakeTimers();
+  let calls = 0;
+  const client = createClient({ timers, fetchImpl: async () => {
+    calls += 1;
+    return { ok: false, status: 403, json: async () => ({ error: "This account cannot synchronize tasks." }) };
+  } });
+  vm.runInContext('nativeToken = "token"; nativeTokenExpires = Date.now() + 60000; scheduleSync(0)', client.context);
+  await timers.runNext();
+  assert.equal(calls, 1);
+  for (let tick = 0; tick < 10; tick += 1) await fireAutomaticTriggers(client, timers);
+  assert.equal(calls, 1);
+  assert.match(client.elements.get("#sync-status").textContent, /This account cannot synchronize tasks\..*paused until you select Sync now/);
+  client.elements.get("#sync-now").listeners.click();
+  await timers.runNext();
+  assert.equal(calls, 2, "Sync now always tries again");
+});
+
+test("a backoff is not cut short by the minute timer, focus, coming online or task edits", async () => {
+  const timers = fakeTimers();
+  let calls = 0;
+  const client = createClient({ timers, fetchImpl: async () => { calls += 1; throw new TypeError("offline"); } });
+  vm.runInContext('nativeToken = "token"; nativeTokenExpires = Date.now() + 60000; scheduleSync(0)', client.context);
+  await timers.runNext();
+  client.intervals[0]();
+  client.windowListeners.online();
+  client.documentListeners.visibilitychange();
+  client.windowListeners["ados:tasks-changed"]();
+  assert.equal(calls, 1);
+  assert.equal(timers.pending.size, 1);
+  const { delay } = [...timers.pending.values()][0];
+  assert.ok(delay > 4000 && delay <= 5000, `the retry still waits for the backoff (${delay} ms)`);
+});
+
+test("a permanent rejection while syncing pauses, keeps the local change, and resumes on Sync now", async () => {
+  const timers = fakeTimers();
+  const local = { ...task, title: "offline edit" };
+  let calls = 0;
+  let reject = true;
+  const client = createClient({
+    timers,
+    initialRecord: { accountId, tasks: [local], journal: { deviceId, sequence: 0, operations: [], snapshot: [task] } },
+    fetchImpl: async (_url, options) => {
+      calls += 1;
+      if (reject) {
+        return { ok: false, status: 413, json: async () => ({ error: "Task sync storage limit reached; your tasks remain on this device." }) };
+      }
+      const body = JSON.parse(options.body);
+      return { ok: true, status: 200, json: async () => ({ tasks: [local], sequence: body.operations.at(-1).sequence, conflicts: [] }) };
+    }
+  });
+  vm.runInContext(`accountId = "${accountId}"; nativeToken = "token"; nativeTokenExpires = Date.now() + 60000; scheduleSync(0)`, client.context);
+  await timers.runNext();
+  for (let tick = 0; tick < 10; tick += 1) await fireAutomaticTriggers(client, timers);
+  assert.equal(calls, 1);
+  assert.equal(client.record().journal.operations.length, 1, "the unsynced change is kept");
+  assert.equal(client.record().tasks[0].title, "offline edit");
+
+  reject = false;
+  client.elements.get("#sync-now").listeners.click();
+  await timers.runNext();
+  assert.equal(calls, 2);
+  assert.equal(client.record().journal.operations.length, 0);
+  assert.equal(client.elements.get("#sync-status").textContent, "Tasks are synchronized.");
+  client.intervals[0]();
+  assert.equal(timers.pending.size, 1, "automatic syncing resumes after a success");
+});
+
+test("a busy server is retried, an out-of-sequence journal is not", async () => {
+  const client = createClient();
+  const isRetryable = (body) => {
+    client.context.fetch = async () => ({ ok: false, status: 409, json: async () => body });
+    return vm.runInContext('apiRequest("token").catch((error) => error instanceof RetryableSyncError)', client.context);
+  };
+  assert.equal(await isRetryable({ error: "Task sync is busy; try again." }), true);
+  assert.equal(await isRetryable({ error: "Task operations are out of sequence.", reason: "out-of-sequence" }), false);
+});
+
+test("a task conflict shows Keep both versions without also pausing sync", async () => {
+  const timers = fakeTimers();
+  const client = createClient({
+    timers,
+    response: { tasks: [], sequence: 1, conflicts: ["a"] },
+    initialRecord: { accountId, tasks: [{ ...task, completed: true }], journal: { deviceId, sequence: 0, operations: [], snapshot: [task] } }
+  });
+  vm.runInContext(`accountId = "${accountId}"; nativeToken = "token"; nativeTokenExpires = Date.now() + 60000; scheduleSync(0)`, client.context);
+  await timers.runNext();
+  assert.equal(client.elements.get("#sync-recover").hidden, false);
+  assert.doesNotMatch(client.elements.get("#sync-status").textContent, /paused until you select Sync now/);
+  await vm.runInContext("synchronize(true)", client.context);
+  assert.equal(timers.pending.size, 1, "after Keep both versions, the recovered copy syncs automatically");
 });

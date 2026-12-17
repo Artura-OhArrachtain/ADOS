@@ -1,4 +1,5 @@
-const CACHE_NAME = "daylight-shell-v41";
+// build-web.mjs replaces __BUILD_HASH__ with a hash of the built app shell.
+const CACHE_NAME = "daylight-shell-__BUILD_HASH__";
 const APP_SHELL = [
   "./",
   "./index.html",

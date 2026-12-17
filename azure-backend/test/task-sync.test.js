@@ -18,7 +18,7 @@ test("retries are idempotent and device sequences must not skip operations", () 
   const replay = applyOperations(first, firstDevice, [create(1)]);
   assert.deepEqual(replay.tasks, first.tasks);
   assert.throws(() => applyOperations(first, firstDevice, [create(3, "task-2")]), (error) =>
-    error instanceof SyncError && error.status === 409
+    error instanceof SyncError && error.status === 409 && error.reason === "out-of-sequence"
   );
   assert.throws(() => applyOperations({}, firstDevice, [create(1), create(1, "task-2")]), SyncError);
 });

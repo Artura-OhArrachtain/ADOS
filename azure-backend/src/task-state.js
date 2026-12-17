@@ -74,7 +74,10 @@ function applyOperations(state, deviceId, operations) {
       }
       continue;
     }
-    if (operation.sequence !== lastSequence + 1) throw new SyncError(409, "Task operations are out of sequence.");
+    if (operation.sequence !== lastSequence + 1) {
+      // Unlike "busy", this never clears by retrying; the client stops and asks the user.
+      throw Object.assign(new SyncError(409, "Task operations are out of sequence."), { reason: "out-of-sequence" });
+    }
     if (operation.type === "delete") {
       if (Object.hasOwn(operation, "fields")) throw new SyncError(400, "A delete operation cannot contain fields.");
     } else {

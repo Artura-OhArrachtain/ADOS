@@ -21,7 +21,6 @@
     <script src="backup.js" defer></script>
     <script src="app.js" defer></script>
     <script src="auth.js" defer></script>
-    <script src="biometric-auth.js" defer></script>
     <script src="azure-sync.js" defer></script>
     <script src="assistant.js" type="module"></script>
   </head>
@@ -181,8 +180,11 @@
             <h2 class="settings-card-title">Ask Pal</h2>
             <label for="assistant-question">Question about your notes and materials</label>
             <textarea id="assistant-question" rows="3" maxlength="2000"></textarea>
-            <button class="calendar-action-button" id="assistant-ask" type="button">Ask privately</button>
-            <p class="calendar-help">Answers are short extracts from saved material, not full conversations, and may be inaccurate. Check the source excerpt.</p>
+            <div class="calendar-actions">
+              <button class="calendar-action-button" id="assistant-ask" type="button">Ask privately</button>
+              <button class="calendar-action-button secondary" id="assistant-ask-follow-up" type="button">Ask a follow-up</button>
+            </div>
+            <p class="calendar-help">Answers are short extracts from your notes and materials, not full conversations, and may be inaccurate. Check the source excerpt. Saved answers are not searched. Ask a follow-up to keep using the last answer's source.</p>
             <div id="assistant-answer" aria-live="polite"></div>
             <label for="assistant-notebook-select">Notebook</label>
             <select id="assistant-notebook-select"></select>
@@ -199,6 +201,14 @@
             <label for="assistant-public-notebook-select">Notebook</label>
             <select id="assistant-public-notebook-select"></select>
             <button class="calendar-action-button secondary" id="assistant-save-public-notebook" type="button">Save to notebook</button>
+          </section>
+          <section class="google-connection-card assistant-card" aria-label="Pal history">
+            <h2 class="settings-card-title">History</h2>
+            <p class="calendar-help">Your last 50 questions and answers, synced to your Azure account. Pal does not search history.</p>
+            <label for="assistant-history-notebook-select">Notebook</label>
+            <select id="assistant-history-notebook-select"></select>
+            <div id="pal-history" aria-live="polite"></div>
+            <button class="calendar-action-button secondary" id="pal-clear-history" type="button">Clear history</button>
           </section>
           </div>
           <div class="hidden" id="pal-materials-panel">
@@ -220,7 +230,7 @@
           <div class="page-title">
             <p class="eyebrow">YOUR NOTEBOOKS</p>
             <h1>Pal's Notes</h1>
-            <p class="calendar-help">Create notebooks for notes and answers you choose to keep. They sync to your Azure account; your source materials remain separate.</p>
+            <p class="calendar-help">Create notebooks for notes and answers you choose to keep. They sync to your Azure account; your source materials remain separate. Ask Pal searches the notes here but not saved answers.</p>
           </div>
           <p id="pal-notes-status" class="google-connection-status" role="status" aria-live="polite">Sign in to task sync to use Pal's Notes.</p>
           <section class="google-connection-card assistant-card" aria-label="Notebooks">
@@ -238,7 +248,17 @@
             <input id="pal-entry-title" type="text" maxlength="200">
             <label for="pal-entry-text">Note</label>
             <textarea id="pal-entry-text" rows="4" maxlength="40000"></textarea>
-            <button class="calendar-action-button" id="pal-save-entry" type="button">Save note to notebook</button>
+            <div class="calendar-actions">
+              <button class="calendar-action-button" id="pal-save-entry" type="button">Save note to notebook</button>
+              <button class="calendar-action-button secondary hidden" id="pal-cancel-edit" type="button">Cancel</button>
+            </div>
+            <div class="hidden" id="pal-entry-conflict" role="alert">
+              <p class="calendar-help">Changed on another device. Reload shows the latest version and discards your changes; Save as new note keeps both.</p>
+              <div class="calendar-actions">
+                <button class="calendar-action-button secondary" id="pal-conflict-reload" type="button">Reload</button>
+                <button class="calendar-action-button secondary" id="pal-conflict-save-new" type="button">Save as new note</button>
+              </div>
+            </div>
             <div id="pal-notebook-entries"></div>
           </section>
         </section>
@@ -289,7 +309,7 @@
               </div>
               <div class="google-actions">
                 <button class="calendar-action-button" id="sync-sign-in" type="button">Sign in</button>
-                <button class="calendar-action-button secondary" id="sync-with-biometric" type="button" disabled>Biometric</button>
+                <button class="calendar-action-button secondary" id="sync-with-biometric" type="button" disabled hidden>Biometric</button>
                 <button class="calendar-action-button secondary" id="sync-now" type="button" disabled>Sync now</button>
                 <button class="calendar-action-button secondary" id="sync-recover" type="button" hidden>Keep both versions</button>
                 <button class="calendar-action-button secondary" id="sync-sign-out" type="button" hidden>Sign out</button>

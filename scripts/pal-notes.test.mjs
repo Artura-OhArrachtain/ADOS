@@ -6,7 +6,7 @@ import vm from "node:vm";
 const source = (await readFile(new URL("../assistant.js", import.meta.url), "utf8"))
   .replace(/^import .*;\n/gm, "");
 
-function createPal({ beforeFetch, onWorkerMessage } = {}) {
+function createPal({ beforeFetch, onWorkerMessage, books: initialBooks, items: initialItems, historyAvailable = true } = {}) {
   class Element {
     constructor(select = false) {
       this.select = select;
@@ -52,11 +52,13 @@ function createPal({ beforeFetch, onWorkerMessage } = {}) {
     },
     createElement() { return new Element(); }
   };
-  const books = [
+  const books = initialBooks || [
     { id: "one", title: "First", entries: [] },
     { id: "two", title: "Second", entries: [] }
   ];
-  const items = [{ title: "Source note", kind: "note", text: "Useful synthetic information" }];
+  const items = initialItems || [{ title: "Source note", kind: "note", text: "Useful synthetic information" }];
+  const history = [];
+  let nextId = 0;
   const requests = [];
   const workerRequests = [];
   const listeners = {};
@@ -76,16 +78,43 @@ function createPal({ beforeFetch, onWorkerMessage } = {}) {
         else this.onmessage({ data: { id: message.id, text: "Transcribed text", answer: "Local answer", index: 0 } });
       }
     },
-    URL, TextEncoder, console, crypto: { randomUUID: () => "entry-id" },
+    URL, TextEncoder, console, confirm: () => true, crypto: { randomUUID: () => `entry-id-${++nextId}` },
     fetch: async (url, options) => {
       const operation = options.body && JSON.parse(options.body);
       requests.push({ url, operation });
       const readItems = !operation && url.endsWith("/assistant") ? structuredClone(items) : null;
       if (beforeFetch) await beforeFetch({ url, operation });
+      if (url.endsWith("/history")) {
+        if (!historyAvailable) return { ok: false, status: 404, json: async () => { throw new SyntaxError("empty"); } };
+        if (operation?.action === "add") {
+          const { action: _action, ...record } = operation;
+          history.unshift(record);
+        }
+        if (operation?.action === "delete") history.splice(history.findIndex((record) => record.id === operation.id), 1);
+        if (operation?.action === "clear") history.splice(0);
+        return { ok: true, json: async () => ({ history: structuredClone(history) }) };
+      }
       if (operation?.action === "add-entry") {
         books.find((book) => book.id === operation.notebookId).entries.push({
-          id: operation.id, title: operation.title, text: operation.text, sources: operation.sources
+          id: operation.id, title: operation.title, text: operation.text, sources: operation.sources,
+          ...(operation.origin ? { origin: operation.origin } : {}),
+          createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z"
         });
+      }
+      if (operation?.action === "delete-entry") {
+        const entries = books.find((book) => book.id === operation.notebookId).entries;
+        const index = entries.findIndex((entry) => entry.id === operation.id);
+        if (index >= 0) entries.splice(index, 1);
+      }
+      if (operation?.action === "update-entry") {
+        const entry = books.find((book) => book.id === operation.notebookId)?.entries.find((item) => item.id === operation.id);
+        const fail = (status, error, reason) => ({ ok: false, status, json: async () => ({ error, reason }) });
+        if (!entry) return fail(404, "This note was deleted on another device.", "entry-deleted");
+        if (operation.baseUpdatedAt !== (entry.updatedAt || entry.createdAt)) {
+          return fail(409, "This note was changed on another device.", "entry-conflict");
+        }
+        Object.assign(entry, { title: operation.title, text: operation.text,
+          updatedAt: new Date(Date.parse(operation.baseUpdatedAt) + 1000).toISOString() });
       }
       if (operation?.action === "add") items.push({ ...operation });
       if (operation?.action === "delete") items.splice(items.findIndex((item) => item.id === operation.id), 1);
@@ -97,7 +126,7 @@ function createPal({ beforeFetch, onWorkerMessage } = {}) {
     }
   });
   vm.runInContext(source, context);
-  return { context, elements, books, items, requests, workerRequests, listeners, setAccount(value) { account = value; } };
+  return { context, elements, books, items, history, requests, workerRequests, listeners, setAccount(value) { account = value; } };
 }
 
 function addRecordingMocks(pal) {
@@ -396,4 +425,315 @@ test("materials section inside Pal refreshes source notes and reports upload sta
   assert.equal(pal.elements.get("#pal-helper-panel").classList.contains("hidden"), false);
   assert.equal(pal.elements.get("#pal-materials-panel").classList.contains("hidden"), true);
   assert.equal(pal.elements.get("#pal-show-helper").attributes["aria-pressed"], "true");
+});
+
+const dentistNote = { title: "Health notes", kind: "note",
+  text: "Reminder from the clinic: the dentist appointment is on Friday at 3pm. Bring the insurance card." };
+const groceryNote = { title: "Groceries", kind: "note", text: "Groceries I need this week: milk, eggs, bread, rice." };
+
+function ask(pal, question, selector = "#assistant-ask") {
+  pal.elements.get("#assistant-question").value = question;
+  return pal.elements.get(selector).listeners.click();
+}
+
+function historyRows(pal) {
+  return pal.elements.get("#pal-history").children;
+}
+
+function button(row, label) {
+  return row.children.find((child) => child.textContent === label);
+}
+
+test("Ask Pal answers from the source, never from saved answers", async () => {
+  const savedAnswer = "Question: When is the dentist appointment?\n\nAnswer: Thursday";
+  const pal = createPal({
+    items: [structuredClone(dentistNote)],
+    books: [{ id: "one", title: "Answers", entries: [
+      { id: "a", title: "When is the dentist appointment?", text: savedAnswer,
+        sources: [{ title: "Health notes", text: "dentist appointment" }] },
+      { id: "b", title: "When is the dentist appointment?", text: "Thursday dentist appointment", sources: [],
+        origin: "pal-answer" },
+      { id: "c", title: "Dentist", text: "The dentist moved the appointment reminder to the fridge.", sources: [] }
+    ] }]
+  });
+  await new Promise(setImmediate);
+  await ask(pal, "When is the dentist appointment?");
+  const excerpts = pal.workerRequests.at(-1).excerpts;
+  assert.equal(excerpts[0], dentistNote.text);
+  assert.ok(excerpts.every((text) => !text.includes("Thursday")), "saved answers are not search input");
+  assert.ok(excerpts.some((text) => text.includes("fridge")), "plain notebook notes are still searched");
+  const titles = pal.elements.get("#pal-notebook-entries").children.map((row) => row.children[0].children[0].textContent);
+  assert.deepEqual(titles, ["Saved answer: When is the dentist appointment?",
+    "Saved answer: When is the dentist appointment?", "Dentist"]);
+});
+
+test("a new question is not steered by the previous one", async () => {
+  const pal = createPal({ items: [structuredClone(groceryNote), structuredClone(dentistNote)] });
+  await new Promise(setImmediate);
+  await ask(pal, "When is the dentist appointment?");
+  await ask(pal, "What groceries do I need?");
+  assert.deepEqual([...pal.workerRequests.at(-1).excerpts], [groceryNote.text]);
+});
+
+test("questions that match too few words, or only common words, find nothing", async () => {
+  const pal = createPal({ items: [structuredClone(dentistNote)] });
+  await new Promise(setImmediate);
+  const asked = pal.workerRequests.length;
+  for (const question of ["What is the capital of Mongolia, appointment?", "What is this about?"]) {
+    await ask(pal, question);
+    assert.equal(pal.workerRequests.length, asked);
+    assert.match(pal.elements.get("#assistant-status").textContent, /No matching notes/);
+  }
+});
+
+test("a follow-up keeps the previous source excerpt and needs a first question", async () => {
+  const pal = createPal({ items: [structuredClone(dentistNote), structuredClone(groceryNote)] });
+  await new Promise(setImmediate);
+  await ask(pal, "Which clinic?", "#assistant-ask-follow-up");
+  assert.equal(pal.workerRequests.length, 0);
+  assert.match(pal.elements.get("#assistant-status").textContent, /Ask a question first/);
+  await ask(pal, "When is the dentist appointment?");
+  await ask(pal, "What should I bring?", "#assistant-ask-follow-up");
+  assert.deepEqual([...pal.workerRequests.at(-1).excerpts], [dentistNote.text]);
+  pal.setAccount("another-account");
+  await vm.runInContext("refreshAccount()", pal.context);
+  const asked = pal.workerRequests.length;
+  await ask(pal, "What should I bring?", "#assistant-ask-follow-up");
+  assert.equal(pal.workerRequests.length, asked, "a follow-up never reuses another account's source");
+});
+
+test("answers go to history, which saves to a notebook with an origin, deletes and clears", async () => {
+  const pal = createPal();
+  await new Promise(setImmediate);
+  await ask(pal, "Useful information?");
+  assert.equal(pal.history.length, 1);
+  assert.deepEqual(
+    { kind: pal.history[0].kind, question: pal.history[0].question, answer: pal.history[0].answer },
+    { kind: "private", question: "Useful information?", answer: "Local answer" });
+  assert.equal(pal.history[0].sources[0].text, "Useful synthetic information");
+
+  pal.elements.get("#assistant-public-query").value = "Public question";
+  await pal.elements.get("#assistant-public-search").listeners.click();
+  assert.deepEqual(pal.history.map((record) => record.kind), ["public", "private"]);
+  assert.deepEqual(historyRows(pal).map((row) => row.children[0].children[0].textContent),
+    ["Web: Public question", "Pal: Useful information?"]);
+
+  const select = pal.elements.get("#assistant-history-notebook-select");
+  select.value = "two";
+  select.listeners.change();
+  await button(historyRows(pal)[1], "Save to notebook").listeners.click();
+  let operation = pal.requests.at(-1).operation;
+  assert.deepEqual({ notebookId: operation.notebookId, origin: operation.origin, title: operation.title },
+    { notebookId: "two", origin: "pal-answer", title: "Useful information?" });
+  assert.match(operation.text, /^Question: Useful information\?\n\nAnswer: Local answer$/);
+  await button(historyRows(pal)[0], "Save to notebook").listeners.click();
+  operation = pal.requests.at(-1).operation;
+  assert.equal(operation.origin, "public-answer");
+  assert.equal(operation.sources[0].url, "https://example.com/");
+
+  await button(historyRows(pal)[0], "Delete").listeners.click();
+  assert.deepEqual(pal.history.map((record) => record.kind), ["private"]);
+  await pal.elements.get("#pal-clear-history").listeners.click();
+  assert.equal(pal.history.length, 0);
+  assert.match(pal.elements.get("#pal-history").textContent, /No questions yet/);
+});
+
+test("answer Save to notebook marks answers and leaves plain notes without an origin", async () => {
+  const pal = createPal();
+  await new Promise(setImmediate);
+  pal.elements.get("#assistant-note").value = "A synthetic note";
+  await pal.elements.get("#assistant-save-note-notebook").listeners.click();
+  assert.equal(Object.hasOwn(pal.requests.at(-1).operation, "origin"), false);
+  await ask(pal, "Useful information?");
+  await pal.elements.get("#assistant-save-answer-notebook").listeners.click();
+  assert.equal(pal.requests.at(-1).operation.origin, "pal-answer");
+  pal.elements.get("#assistant-public-query").value = "Public question";
+  await pal.elements.get("#assistant-public-search").listeners.click();
+  await pal.elements.get("#assistant-save-public-notebook").listeners.click();
+  assert.equal(pal.requests.at(-1).operation.origin, "public-answer");
+});
+
+test("notes and answers keep working when history cannot load", async () => {
+  const pal = createPal({ historyAvailable: false });
+  await new Promise(setImmediate);
+  assert.match(pal.elements.get("#assistant-status").textContent, /Notes and materials are synced/);
+  assert.match(pal.elements.get("#pal-history").textContent, /History is unavailable/);
+  await ask(pal, "Useful information?");
+  assert.match(pal.elements.get("#assistant-answer").children[0].textContent, /Local answer/);
+  assert.match(pal.elements.get("#assistant-status").textContent, /not added to history/);
+  await pal.elements.get("#assistant-save-answer-notebook").listeners.click();
+  assert.equal(pal.books[0].entries.at(-1).origin, "pal-answer");
+});
+
+test("a notebook source with a malformed URL does not stop the notebook from rendering", async () => {
+  const pal = createPal({ books: [{ id: "one", title: "Links", entries: [
+    { id: "a", title: "Broken", text: "Text", sources: [{ title: "Bad", url: "not a url" }] },
+    { id: "b", title: "Fine", text: "Text", sources: [] }
+  ] }] });
+  await new Promise(setImmediate);
+  assert.equal(pal.elements.get("#pal-notebook-entries").children.length, 2);
+});
+
+const created = "2026-02-01T00:00:00.000Z";
+
+function editablePal(options) {
+  return createPal({ books: [{ id: "one", title: "Notes", entries: [
+    { id: "e1", title: "Old title", text: "Old text", sources: [{ title: "Clinic", text: "Friday" }], createdAt: created }
+  ] }], ...options });
+}
+
+function entryRow(pal, index = 0) {
+  return pal.elements.get("#pal-notebook-entries").children[index];
+}
+
+function noteFields(pal) {
+  return { title: pal.elements.get("#pal-entry-title").value, text: pal.elements.get("#pal-entry-text").value };
+}
+
+function isEditing(pal) {
+  return pal.elements.get("#pal-save-entry").textContent === "Update note" &&
+    !pal.elements.get("#pal-cancel-edit").classList.contains("hidden");
+}
+
+function conflictShown(pal) {
+  return !pal.elements.get("#pal-entry-conflict").classList.contains("hidden");
+}
+
+test("editing a notebook entry updates it and gives back the earlier draft", async () => {
+  const pal = editablePal();
+  await new Promise(setImmediate);
+  pal.elements.get("#pal-entry-title").value = "Unsaved draft";
+  pal.elements.get("#pal-entry-text").value = "Draft text";
+  button(entryRow(pal), "Edit").listeners.click();
+  assert.deepEqual(noteFields(pal), { title: "Old title", text: "Old text" });
+  assert.ok(isEditing(pal));
+  pal.elements.get("#pal-entry-text").value = "New text";
+  await pal.elements.get("#pal-save-entry").listeners.click();
+  const operation = pal.requests.at(-1).operation;
+  assert.deepEqual({ ...operation }, { action: "update-entry", id: "e1", notebookId: "one", title: "Old title",
+    text: "New text", baseUpdatedAt: created });
+  assert.equal(pal.books[0].entries.length, 1);
+  assert.equal(pal.books[0].entries[0].text, "New text");
+  assert.equal(pal.books[0].entries[0].sources[0].title, "Clinic");
+  assert.deepEqual(noteFields(pal), { title: "Unsaved draft", text: "Draft text" });
+  assert.equal(isEditing(pal), false);
+  assert.equal(pal.elements.get("#pal-save-entry").textContent, "Save note to notebook");
+  assert.match(pal.elements.get("#pal-notes-status").textContent, /Note updated/);
+
+  const firstVersion = pal.books[0].entries[0].updatedAt;
+  button(entryRow(pal), "Edit").listeners.click();
+  pal.elements.get("#pal-entry-text").value = "Second edit";
+  await pal.elements.get("#pal-save-entry").listeners.click();
+  assert.equal(pal.requests.at(-1).operation.baseUpdatedAt, firstVersion,
+    "the second edit starts from the version the first edit saved");
+  assert.equal(pal.books[0].entries[0].text, "Second edit");
+});
+
+test("cancelling an edit restores the draft and sends nothing", async () => {
+  const pal = editablePal();
+  await new Promise(setImmediate);
+  pal.elements.get("#pal-entry-text").value = "Draft text";
+  button(entryRow(pal), "Edit").listeners.click();
+  pal.elements.get("#pal-entry-text").value = "Changed my mind";
+  const before = pal.requests.length;
+  pal.elements.get("#pal-cancel-edit").listeners.click();
+  assert.equal(pal.requests.length, before);
+  assert.deepEqual(noteFields(pal), { title: "", text: "Draft text" });
+  assert.equal(isEditing(pal), false);
+  assert.equal(pal.books[0].entries[0].text, "Old text");
+
+  button(entryRow(pal), "Edit").listeners.click();
+  pal.setAccount("another-account");
+  await vm.runInContext("refreshAccount()", pal.context);
+  assert.equal(isEditing(pal), false, "switching accounts ends editing");
+});
+
+test("a conflicting edit can reload the other device's version and then save", async () => {
+  const pal = editablePal();
+  await new Promise(setImmediate);
+  button(entryRow(pal), "Edit").listeners.click();
+  pal.elements.get("#pal-entry-text").value = "My version";
+  Object.assign(pal.books[0].entries[0], { text: "Phone version", updatedAt: "2026-02-02T00:00:00.000Z" });
+  await pal.elements.get("#pal-save-entry").listeners.click();
+  assert.ok(conflictShown(pal));
+  assert.ok(isEditing(pal));
+  assert.match(pal.elements.get("#pal-notes-status").textContent, /changed on another device/);
+  assert.equal(pal.books[0].entries[0].text, "Phone version");
+
+  await pal.elements.get("#pal-conflict-reload").listeners.click();
+  assert.equal(conflictShown(pal), false);
+  assert.ok(isEditing(pal));
+  assert.equal(noteFields(pal).text, "Phone version");
+  pal.elements.get("#pal-entry-text").value = "Phone version, plus mine";
+  await pal.elements.get("#pal-save-entry").listeners.click();
+  assert.equal(pal.requests.at(-1).operation.baseUpdatedAt, "2026-02-02T00:00:00.000Z");
+  assert.equal(pal.books[0].entries[0].text, "Phone version, plus mine");
+  assert.equal(isEditing(pal), false);
+});
+
+test("a conflicting edit can be kept as a new note without touching the other version", async () => {
+  const pal = editablePal();
+  await new Promise(setImmediate);
+  pal.elements.get("#pal-entry-text").value = "Draft text";
+  button(entryRow(pal), "Edit").listeners.click();
+  pal.elements.get("#pal-entry-text").value = "My version";
+  Object.assign(pal.books[0].entries[0], { text: "Phone version", updatedAt: "2026-02-02T00:00:00.000Z" });
+  await pal.elements.get("#pal-save-entry").listeners.click();
+  await pal.elements.get("#pal-conflict-save-new").listeners.click();
+  const operation = pal.requests.at(-1).operation;
+  assert.deepEqual({ action: operation.action, notebookId: operation.notebookId, title: operation.title, text: operation.text,
+    sources: [...operation.sources], hasOrigin: Object.hasOwn(operation, "origin") },
+  { action: "add-entry", notebookId: "one", title: "Old title", text: "My version", sources: [], hasOrigin: false });
+  assert.deepEqual(pal.books[0].entries.map((entry) => entry.text), ["Phone version", "My version"]);
+  assert.equal(isEditing(pal), false);
+  assert.equal(conflictShown(pal), false);
+  assert.deepEqual(noteFields(pal), { title: "", text: "Draft text" });
+});
+
+test("an entry deleted on another device while editing keeps the typed text", async () => {
+  const pal = editablePal();
+  await new Promise(setImmediate);
+  button(entryRow(pal), "Edit").listeners.click();
+  pal.elements.get("#pal-entry-text").value = "My version";
+  pal.books[0].entries.splice(0);
+  await pal.elements.get("#pal-save-entry").listeners.click();
+  assert.ok(conflictShown(pal));
+  await pal.elements.get("#pal-conflict-reload").listeners.click();
+  assert.equal(isEditing(pal), false);
+  assert.deepEqual(noteFields(pal), { title: "Old title", text: "My version" });
+  assert.match(pal.elements.get("#pal-notes-status").textContent, /deleted on another device/);
+  await pal.elements.get("#pal-save-entry").listeners.click();
+  assert.equal(pal.requests.at(-1).operation.action, "add-entry");
+  assert.equal(pal.books[0].entries[0].text, "My version");
+});
+
+test("typing while an update saves keeps editing from the saved version", async () => {
+  let pal;
+  pal = editablePal({ beforeFetch: async ({ operation }) => {
+    if (operation?.action === "update-entry" && operation.text === "First save") {
+      pal.elements.get("#pal-entry-text").value = "Kept typing";
+    }
+  } });
+  await new Promise(setImmediate);
+  button(entryRow(pal), "Edit").listeners.click();
+  pal.elements.get("#pal-entry-text").value = "First save";
+  await pal.elements.get("#pal-save-entry").listeners.click();
+  assert.ok(isEditing(pal));
+  assert.equal(noteFields(pal).text, "Kept typing");
+  const savedVersion = pal.books[0].entries[0].updatedAt;
+  await pal.elements.get("#pal-save-entry").listeners.click();
+  assert.equal(pal.requests.at(-1).operation.baseUpdatedAt, savedVersion);
+  assert.equal(pal.books[0].entries[0].text, "Kept typing");
+  assert.equal(conflictShown(pal), false);
+});
+
+test("deleting the entry being edited ends editing and restores the draft", async () => {
+  const pal = editablePal();
+  await new Promise(setImmediate);
+  pal.elements.get("#pal-entry-text").value = "Draft text";
+  button(entryRow(pal), "Edit").listeners.click();
+  await button(entryRow(pal), "Delete note").listeners.click();
+  assert.equal(pal.books[0].entries.length, 0);
+  assert.equal(isEditing(pal), false);
+  assert.deepEqual(noteFields(pal), { title: "", text: "Draft text" });
 });

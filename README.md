@@ -105,6 +105,8 @@ npm run build:web
 node --test scripts/*.test.mjs scripts/*.test.cjs azure-backend/test/*.test.js
 ```
 
+Edit the source files, not `www/`: the build regenerates `www/` and discards changes made there. Write commit messages that say what changed (for example, "Exclude saved answers from Ask Pal search"). CI rejects tracked files larger than 1 MB.
+
 ### CI and deployment
 
 GitHub Actions runs tests and builds a debug APK on pushes and pull requests. The APK is a temporary CI artifact, not a signed release. Azure deployment is a separate manually dispatched workflow; it does not deploy on push. Configure required reviewers and allowed branches on the GitHub `production` environment to enforce approval.

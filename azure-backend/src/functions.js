@@ -82,7 +82,9 @@ async function handler(request, context) {
     }
     return { jsonBody: await taskStore.apply(userId, body.deviceId, body.operations) };
   } catch (error) {
-    if (error instanceof SyncError) return { status: error.status, jsonBody: { error: error.message } };
+    if (error instanceof SyncError) {
+      return { status: error.status, jsonBody: { error: error.message, ...(error.reason ? { reason: error.reason } : {}) } };
+    }
     context.error("Task synchronization failed.", error);
     return { status: 500, jsonBody: { error: "Task synchronization failed. Your tasks remain on this device." } };
   }
@@ -144,9 +146,38 @@ app.http("assistantNotebooks", {
       }
       return { jsonBody: { notebooks: await assistant.applyNotebook(userId, operation) } };
     } catch (error) {
-      if (error instanceof SyncError) return { status: error.status, jsonBody: { error: error.message } };
+      if (error instanceof SyncError) {
+        return { status: error.status, jsonBody: { error: error.message, ...(error.reason ? { reason: error.reason } : {}) } };
+      }
       context.error("Notebook storage failed.", error);
       return { status: 500, jsonBody: { error: "Notebook storage failed. Please try again." } };
+    }
+  }
+});
+
+app.http("assistantHistory", {
+  route: "assistant/history",
+  methods: ["GET", "POST"],
+  authLevel: "anonymous",
+  handler: async (request, context) => {
+    try {
+      const userId = await authenticate(request);
+      const assistant = getAssistantStore();
+      if (request.method === "GET") return { jsonBody: { history: await assistant.readHistory(userId) } };
+      const text = await request.text();
+      if (Buffer.byteLength(text, "utf8") > 130_000) throw new SyncError(413, "History request is too large.");
+      let operation;
+      try {
+        operation = JSON.parse(text);
+      } catch (error) {
+        if (!(error instanceof SyntaxError)) throw error;
+        throw new SyncError(400, "History request must be valid JSON.");
+      }
+      return { jsonBody: { history: await assistant.applyHistory(userId, operation) } };
+    } catch (error) {
+      if (error instanceof SyncError) return { status: error.status, jsonBody: { error: error.message } };
+      context.error("History storage failed.", error);
+      return { status: 500, jsonBody: { error: "History storage failed. Please try again." } };
     }
   }
 });
