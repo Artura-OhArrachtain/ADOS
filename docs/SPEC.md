@@ -216,9 +216,9 @@ staging switch that schedules a reminder one minute out.
 
 ## Open decisions
 
-1. Which "history section of the notebook" did you mean? This spec assumes the notebook entries
-   created by Save to notebook from Ask Pal / public search (L1). The other candidates are Insights
-   history and the "Already done" list (L7).
-2. L8 overdue reminder behaviour.
-3. F4 task editing in scope?
-4. Work stays in the `tux234/ADOS` fork with PRs to `Artura-OhArrachtain/ADOS`, or only in the fork?
+1. L8 overdue reminder behaviour.
+2. F4 task editing in scope?
+
+Decided: "the history section of the notebook" means the answers that Ask Pal and public search
+save to notebooks (covered by L1 and F2), and this work goes to `Artura-OhArrachtain/ADOS` as pull
+requests.
