@@ -48,6 +48,12 @@ On branch `review/loops-and-spec`:
   merged into the full event set instead of replacing it, and the 30-day completed-task check is no
   longer reversed. **Not done:** the sync token lives in memory only (one full list per app start),
   and the PATCH/POST concurrency item.
+- **L5 done** (upstream `af60b52`, fixed forward). That version passed the event's time zone to
+  `Intl.DateTimeFormat` as a locale, so any timed event Google returned with a zone failed with
+  "Invalid language tag", and it sent `dateTime` as "09:00:00 PST" with no date. Events are sent as
+  a dated local time again. Matching compares the wall-clock date and time in the event's own zone,
+  and an update keeps that zone unless the task's date or time changed. The two fixed repros (time
+  zones, sync window) are now regression tests in `scripts/google-calendar.test.cjs`.
 
 ## Phase 0 · Repo hygiene
 
