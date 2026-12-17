@@ -18,7 +18,7 @@ direction. Each item says what "done" means and how it is tested, so it can land
 
 ## Status
 
-On branch `review/loops-and-spec` (local, not pushed):
+On branch `review/loops-and-spec`:
 
 - **Phase 0 done:** H1 (size check fails any tracked file over 1 MB; no exclusion needed, the largest
   Android splash is 889 KB), H2 (script tag removed, button hidden until F3), H3, H4, H5 (README note).
