@@ -40,6 +40,14 @@ On branch `review/loops-and-spec`:
   server's message instead of retrying every minute, but it still blocks later changes. Setting
   it aside means renumbering later journal operations and reverting that change locally, so it
   waits for a decision on what "Keep a local copy" should mean.
+- **L6 mostly done** (upstream `af60b52`, fixed forward in `scripts/google-calendar.test.cjs`). The
+  first version broke Google Calendar right after sign-in: a leading slash made every events request
+  404, and the HTML error page was retried forever. Fixed with it: no `orderBy`/`timeMin`/`timeMax`
+  next to a sync token, every page read, a 410 falls back to a full list, the token is dropped on
+  connect, disconnect or when the calendar moves past the synced months, incremental changes are
+  merged into the full event set instead of replacing it, and the 30-day completed-task check is no
+  longer reversed. **Not done:** the sync token lives in memory only (one full list per app start),
+  and the PATCH/POST concurrency item.
 
 ## Phase 0 · Repo hygiene
 
