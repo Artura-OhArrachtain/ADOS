@@ -90,9 +90,10 @@ function createApp({ tasks = [], google, strictPath = false, accounts = {} } = {
     const token = options.headers?.Authorization?.replace("Bearer ", "");
     if (parsed.hostname === "openidconnect.googleapis.com") return json(200, { email: accounts[token] });
     const path = strictPath ? parsed.pathname : parsed.pathname.replace("//", "/");
-    const request = { path, method: options.method || "GET", params: Object.fromEntries(parsed.searchParams), token };
+    const request = { path, method: options.method || "GET", params: Object.fromEntries(parsed.searchParams), token,
+      body: options.body ? JSON.parse(options.body) : undefined };
     requests.push(request);
-    if (request.path !== EVENTS_PATH) return html(404);
+    if (!request.path.startsWith(EVENTS_PATH)) return html(404);
     if (request.params.syncToken && NOT_WITH_SYNC_TOKEN.some((key) => key in request.params)) {
       return json(400, { error: { message: "Sync token cannot be used with other request restrictions." } });
     }
@@ -222,4 +223,82 @@ test("Google-only events stay visible after an incremental sync changes one of t
   await app.run("syncGoogleCalendar({ quiet: true })");
   assert.deepEqual([...app.run("googleEvents.map((item) => item.summary)")], ["x", "y moved"]);
   assert.match(app.elements.get("#google-connection-status").textContent || "", /^Synced a@example\.com/);
+});
+
+async function inTimeZone(timeZone, callback) {
+  const previous = process.env.TZ;
+  process.env.TZ = timeZone;
+  try {
+    return await callback();
+  } finally {
+    if (previous === undefined) delete process.env.TZ;
+    else process.env.TZ = previous;
+  }
+}
+
+const timedTask = { id: "t1", title: "Call pharmacy", date: "2026-12-16", time: "09:00", category: "Health",
+  completed: false, createdAt: 1 };
+
+// What Google returns for an event written as `body`: the same wall-clock time with the zone's offset.
+function storedEvent(body, offset) {
+  return { ...body, id: "g1", status: "confirmed",
+    start: { dateTime: `${body.start.dateTime}${offset}`, timeZone: body.start.timeZone },
+    end: { dateTime: `${body.end.dateTime}${offset}`, timeZone: body.end.timeZone } };
+}
+
+test("a timed task is sent to Google as a dated local time in the device's zone", async () => {
+  const app = createApp({ google: () => json(200, {}) });
+  const body = await inTimeZone("America/New_York", () => app.run(`googleEventBody(${JSON.stringify(timedTask)})`));
+  assert.deepEqual({ ...body.start }, { dateTime: "2026-12-16T09:00:00", timeZone: "America/New_York" });
+  assert.deepEqual({ ...body.end }, { dateTime: "2026-12-16T09:30:00", timeZone: "America/New_York" });
+});
+
+test("an event Google returns with a time zone is compared without an error", async () => {
+  const app = createApp({ google: () => json(200, {}) });
+  await inTimeZone("America/New_York", () => {
+    const event = storedEvent(app.run(`googleEventBody(${JSON.stringify(timedTask)})`), "-05:00");
+    assert.equal(app.run(`googleEventMatchesTask(${JSON.stringify(event)}, ${JSON.stringify(timedTask)})`), true);
+  });
+});
+
+test("devices in two time zones accept each other's event instead of rewriting it", async () => {
+  const app = createApp({ google: () => json(200, {}) });
+  const matches = (event) => app.run(`googleEventMatchesTask(${JSON.stringify(event)}, ${JSON.stringify(timedTask)})`);
+  const fromLA = await inTimeZone("America/Los_Angeles", () =>
+    storedEvent(app.run(`googleEventBody(${JSON.stringify(timedTask)})`), "-08:00"));
+  const fromNY = await inTimeZone("America/New_York", () =>
+    storedEvent(app.run(`googleEventBody(${JSON.stringify(timedTask)})`), "-05:00"));
+  assert.equal(await inTimeZone("America/New_York", () => matches(fromLA)), true);
+  assert.equal(await inTimeZone("America/Los_Angeles", () => matches(fromNY)), true);
+});
+
+test("moving a timed task to another day or time is still detected", async () => {
+  const app = createApp({ google: () => json(200, {}) });
+  await inTimeZone("America/New_York", () => {
+    const event = storedEvent(app.run(`googleEventBody(${JSON.stringify(timedTask)})`), "-05:00");
+    for (const change of [{ date: "2026-12-17" }, { time: "10:00" }]) {
+      const task = JSON.stringify({ ...timedTask, ...change });
+      assert.equal(app.run(`googleEventMatchesTask(${JSON.stringify(event)}, ${task})`), false, JSON.stringify(change));
+    }
+  });
+});
+
+test("an update keeps the event's time zone unless the task's time changed", async () => {
+  const linked = (id, change) => ({ ...timedTask, ...change, id, googleEventId: `g-${id}`, googleAccountEmail: "a@example.com" });
+  const tasks = [linked("renamed", { title: "Call the pharmacy" }), linked("moved", { time: "10:00" })];
+  const laEvent = (task) => ({ ...storedEvent({
+    summary: timedTask.title, description: "ADOS task · Health", transparency: "opaque",
+    extendedProperties: { private: { daylightTaskId: task.id, daylightCategory: "Health", daylightCompleted: "false" } },
+    start: { dateTime: "2026-12-16T09:00:00", timeZone: "America/Los_Angeles" },
+    end: { dateTime: "2026-12-16T09:30:00", timeZone: "America/Los_Angeles" }
+  }, "-08:00"), id: task.googleEventId });
+  const app = createApp({ tasks, google: ({ method }) => method === "PATCH"
+    ? json(200, {})
+    : json(200, { items: tasks.map(laEvent), nextSyncToken: "s1" }) });
+  app.signIn();
+  await inTimeZone("America/New_York", () => app.run("syncGoogleCalendar({ quiet: true })"));
+  const patches = Object.fromEntries(app.requests.filter((request) => request.method === "PATCH")
+    .map((request) => [request.path.split("/").at(-1), request.body.start]));
+  assert.deepEqual(patches["g-renamed"], { dateTime: "2026-12-16T09:00:00", timeZone: "America/Los_Angeles" });
+  assert.deepEqual(patches["g-moved"], { dateTime: "2026-12-16T10:00:00", timeZone: "America/New_York" });
 });

@@ -83,7 +83,8 @@ nySends: { dateTime: '2026-12-16T09:00:00', timeZone: 'America/New_York' }
 matchesOnNY: false, matchesOnLA: false
 ```
 
-Travel is enough to trigger it with one phone and one laptop. **Fix:** SPEC L5.
+Travel is enough to trigger it with one phone and one laptop. **Fix:** SPEC L5. **Update:** fixed;
+the repro is now a regression test in `scripts/google-calendar.test.cjs`.
 
 ### 5. Web Push retries a broken subscription every minute, forever 📖
 
@@ -123,7 +124,8 @@ events:
 ```
 
 It also looks up events with `events.find` inside the task loop (`app.js:1026`, O(tasks × events))
-and sends every PATCH/POST one at a time. **Fix:** SPEC L6.
+and sends every PATCH/POST one at a time. **Fix:** SPEC L6. **Update:** the window is fixed and
+tested in `scripts/google-calendar.test.cjs`; the lookup and one-at-a-time writes remain.
 
 ## Optimization findings
 

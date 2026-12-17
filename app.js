@@ -1021,7 +1021,26 @@ async function listGoogleEvents() {
   return sortedGoogleEvents();
 }
 
-function googleEventBody(task) {
+function deviceTimeZone() {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+}
+
+// The date and time an instant shows on a clock in timeZone, as "YYYY-MM-DDTHH:MM".
+function wallClockIn(dateTime, timeZone) {
+  const date = new Date(dateTime);
+  if (!Number.isFinite(date.getTime())) return null;
+  try {
+    const parts = Object.fromEntries(new Intl.DateTimeFormat("en-US", {
+      timeZone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit"
+    }).formatToParts(date).map((part) => [part.type, part.value]));
+    return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`;
+  } catch (error) {
+    if (error instanceof RangeError) return null;
+    throw error;
+  }
+}
+
+function googleEventBody(task, timeZone = deviceTimeZone()) {
   const privateProperties = {
     daylightTaskId: task.id,
     daylightCategory: task.category,
@@ -1039,22 +1058,10 @@ function googleEventBody(task) {
     const [hour, minute] = task.time.split(":").map(Number);
     const start = new Date(year, month - 1, day, hour, minute);
     const end = new Date(start.getTime() + 30 * 60 * 1000);
-    // Use the task's local date/time formatted in the task's own timezone
-    // so that different devices in different zones don't ping-pong
-    const localDateTime = (date, timeZone) => {
-      const fmt = new Intl.DateTimeFormat(undefined, {
-        hour: "2-digit", minute: "2-digit", timeZoneName: "short"
-      });
-      // Format as floating local time + zone, matching the original intent
-      const parts = fmt.formatToParts(date);
-      const hour = parts.find((p) => p.type === "hour")?.value;
-      const minute = parts.find((p) => p.type === "minute")?.value;
-      const timeZoneName = parts.find((p) => p.type === "timeZoneName")?.value || timeZone || "UTC";
-      return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}:00 ${timeZoneName}`;
-    };
-    const timeZone = task.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-    body.start = { dateTime: localDateTime(start, timeZone), timeZone };
-    body.end = { dateTime: localDateTime(end, timeZone), timeZone };
+    // Google reads a date-time without an offset as wall-clock time in `timeZone`.
+    const localDateTime = (date) => `${toDateKey(date)}T${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}:00`;
+    body.start = { dateTime: localDateTime(start), timeZone };
+    body.end = { dateTime: localDateTime(end), timeZone };
   } else {
     const [year, month, day] = task.date.split("-").map(Number);
     body.start = { date: task.date };
@@ -1063,32 +1070,25 @@ function googleEventBody(task) {
   return body;
 }
 
+// Compares wall-clock time in the event's own zone, not instants, so devices in different zones
+// accept each other's writes instead of rewriting them.
+function googleEventTimesMatch(event, task) {
+  if (!task.time) {
+    const expected = googleEventBody(task);
+    return event.start?.date === expected.start.date && event.end?.date === expected.end.date;
+  }
+  const expected = googleEventBody(task, event.start?.timeZone || undefined);
+  const sameWallClock = (actual, wanted) => Boolean(actual?.dateTime) &&
+    wallClockIn(actual.dateTime, actual.timeZone || wanted.timeZone) === wanted.dateTime.slice(0, 16);
+  return sameWallClock(event.start, expected.start) && sameWallClock(event.end, expected.end);
+}
+
 function googleEventMatchesTask(event, task) {
   const expected = googleEventBody(task);
   const privateProperties = event.extendedProperties?.private || {};
-  // Compare wall-clock date/time in the event's timezone, not instans
-  const formatWallClock = (dateString, timeZone) => {
-    if (!dateString) return null;
-    const date = typeof dateString === "object" ? dateString : new Date(dateString);
-    const fmt = new Intl.DateTimeFormat(timeZone, {
-      hour: "2-digit", minute: "2-digit", timeZoneName: "short"
-    });
-    const parts = fmt.formatToParts(date);
-    const hour = parts.find((p) => p.type === "hour")?.value;
-    const minute = parts.find((p) => p.type === "minute")?.value;
-    const tzName = parts.find((p) => p.type === "timeZoneName")?.value || timeZone || "UTC";
-    return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")} ${tzName}`;
-  };
-  const startsMatch = task.time
-    ? Boolean(event.start?.dateTime && formatWallClock(event.start.dateTime, event.start.timeZone) === formatWallClock(expected.start.dateTime, expected.start.timeZone))
-    : event.start?.date === expected.start.date;
-  const endsMatch = task.time
-    ? Boolean(event.end?.dateTime && formatWallClock(event.end.dateTime, event.end.timeZone) === formatWallClock(expected.end.dateTime, expected.end.timeZone))
-    : event.end?.date === expected.end.date;
   return event.summary === expected.summary &&
     event.description === expected.description &&
-    startsMatch &&
-    endsMatch &&
+    googleEventTimesMatch(event, task) &&
     event.transparency === expected.transparency &&
     privateProperties.daylightTaskId === task.id &&
     privateProperties.daylightCategory === task.category &&
@@ -1164,7 +1164,9 @@ async function syncGoogleCalendar({ quiet = false } = {}) {
           }
           if (event?.status === "cancelled") event = null;
         }
-        const body = googleEventBody(task);
+        // Keep the event's zone unless the task's date or time changed here.
+        const body = googleEventBody(task, event && googleEventTimesMatch(event, task)
+          ? event.start?.timeZone || undefined : undefined);
 
         if (event) {
           if (!googleEventMatchesTask(event, task)) {
