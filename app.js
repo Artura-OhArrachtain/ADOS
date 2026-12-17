@@ -903,7 +903,15 @@ async function googleApiRequest(path, { method = "GET", body } = {}) {
     },
     ...(body ? { body: JSON.stringify(body) } : {})
   });
-  const payload = response.status === 204 ? null : await response.json();
+  let payload = null;
+  if (response.status !== 204) {
+    try {
+      payload = await response.json();
+    } catch (error) {
+      // An HTML error page must still fail with its status, or the sync retries it forever.
+      if (response.ok) throw error;
+    }
+  }
   if (!response.ok) {
     const error = new Error(payload?.error?.message || `Google Calendar returned ${response.status}.`);
     error.status = response.status;
@@ -948,7 +956,7 @@ function getGoogleSyncWindow() {
     if (!task.completed) continue; // Only completed tasks
     const [year, month, day] = task.date.split("-").map(Number);
     const completed = new Date(year, month - 1, day);
-    if (completed <= cutoffDate) {
+    if (completed > cutoffDate) {
       // Task was completed within last 30 days, include its month
       const taskMonth = new Date(year, month - 1, 1);
       if (taskMonth < firstMonth) firstMonth = taskMonth;
@@ -960,38 +968,57 @@ function getGoogleSyncWindow() {
   return { timeMin: firstMonth.toISOString(), timeMax: afterLastMonth.toISOString() };
 }
 
+// The token only covers the window it was listed with, and an incremental response holds only
+// changes, so the full set of events since that list is kept here.
+let googleSyncTokenWindow = null;
+let googleEventCache = new Map();
+
+function resetGoogleIncrementalSync() {
+  nextSyncToken = null;
+  googleSyncTokenWindow = null;
+  googleEventCache = new Map();
+}
+
+async function listGoogleEventPages(params) {
+  const items = [];
+  let pageToken = "";
+  while (true) {
+    const query = new URLSearchParams({ ...params, maxResults: "2500", singleEvents: "true" });
+    if (pageToken) query.set("pageToken", pageToken);
+    const result = await googleApiRequest(`calendars/primary/events?${query}`);
+    items.push(...(result?.items || []));
+    if (!result?.nextPageToken) return { items, syncToken: result?.nextSyncToken || null };
+    pageToken = result.nextPageToken;
+  }
+}
+
+function sortedGoogleEvents() {
+  const start = (event) => Date.parse(event.start?.dateTime || event.start?.date || "") || 0;
+  return [...googleEventCache.values()].sort((a, b) => start(a) - start(b));
+}
+
 async function listGoogleEvents() {
-  // L6: Use incremental sync with nextSyncToken
-  let endpoint = "calendars/primary/events";
-  let query = new URLSearchParams({
-    maxResults: "2500",
-    orderBy: "startTime",
-    singleEvents: "true"
-  });
-
-  // If we have a sync token, use incremental sync
-  if (nextSyncToken) {
-    query.set("syncToken", nextSyncToken);
-  } else {
-    // Full re-list only on first run or after HTTP 410
-    const { timeMin, timeMax } = getGoogleSyncWindow();
-    query.set("timeMin", timeMin);
-    query.set("timeMax", timeMax);
+  const range = getGoogleSyncWindow();
+  if (nextSyncToken && range.timeMin >= googleSyncTokenWindow.timeMin && range.timeMax <= googleSyncTokenWindow.timeMax) {
+    try {
+      // Google rejects orderBy, timeMin and timeMax alongside a sync token.
+      const { items, syncToken } = await listGoogleEventPages({ syncToken: nextSyncToken });
+      for (const event of items) {
+        if (event.status === "cancelled") googleEventCache.delete(event.id);
+        else googleEventCache.set(event.id, event);
+      }
+      nextSyncToken = syncToken;
+      return sortedGoogleEvents();
+    } catch (error) {
+      if (error.status !== 410) throw error;
+    }
   }
-
-  const result = await googleApiRequest(`/${endpoint}?${query}`);
-
-  // Handle sync token response
-  if (result.nextSyncToken) {
-    nextSyncToken = result.nextSyncToken;
-  } else if (result.status === 410) {
-    // Token expired, do full re-list and clear token
-    nextSyncToken = null;
-    // Re-run with full window
-    return await listGoogleEvents();
-  }
-
-  return result.items || [];
+  resetGoogleIncrementalSync();
+  const { items, syncToken } = await listGoogleEventPages(range);
+  googleEventCache = new Map(items.filter((event) => event.status !== "cancelled").map((event) => [event.id, event]));
+  nextSyncToken = syncToken;
+  googleSyncTokenWindow = syncToken ? range : null;
+  return sortedGoogleEvents();
 }
 
 function googleEventBody(task) {
@@ -1219,6 +1246,7 @@ async function connectGoogle(prompt = "") {
   googleConnectButton.disabled = true;
   googleSyncButton.disabled = true;
   setGoogleStatus("Opening Google sign-in…");
+  resetGoogleIncrementalSync();
   try {
     const tokenResponse = await requestGoogleAccessToken(prompt);
     googleAccessToken = tokenResponse.accessToken;
@@ -1283,6 +1311,7 @@ googleDisconnectButton.addEventListener("click", async () => {
   window.clearTimeout(googleTokenTimer);
   window.clearTimeout(googleSyncTimer);
   clearGoogleEventSnapshot(googleAccountEmail);
+  resetGoogleIncrementalSync();
   googleAccountEmail = "";
   googleEvents = [];
   googleEventsSyncedAt = 0;
