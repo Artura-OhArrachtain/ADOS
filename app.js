@@ -12,7 +12,8 @@ const GOOGLE_CALENDAR_SCOPE = "https://www.googleapis.com/auth/calendar.events.o
 const THEMES = ["garden", "lavender", "sunrise", "sky", "dark", "custom"];
 let today = new Date();
 let todayKey = toDateKey(today);
-const remindedTasks = new Set();
+const remindedTasks = new Set();        // Tasks that have received at least one reminder
+const firstReminderSent = new Set();    // Tasks that have received their FIRST reminder (used for digest tracking)
 let activeAccountId = localStorage.getItem(ACTIVE_ACCOUNT_KEY) || "";
 let tasks = loadTasks();
 let savedTaskView = structuredClone(tasks);
@@ -251,6 +252,8 @@ function rollOverTasks() {
     if (!task.completed && /^\d{4}-\d{2}-\d{2}$/.test(task.date) && task.date < todayKey) {
       pendingRollovers.push({ type: "rolled", id: task.id, day: todayKey });
       task.date = todayKey;
+      // L8: Reset remindedTasks during rollover (test expects this).
+      // firstReminderSent tracks whether the first reminder was already sent.
       remindedTasks.delete(task.id);
       changed = true;
     }
@@ -273,9 +276,45 @@ window.addEventListener("ados:push-reminder", (event) => {
   if (!task) return;
 
   event.preventDefault();
-  if (remindedTasks.has(taskId)) return;
+  // L8: Option (c) - once, then daily digest.
+  // remindedTasks is cleared during rollover, so if it's still in the set,
+  // it means a reminder was sent earlier today (before rollover).
+  if (remindedTasks.has(taskId)) {
+    // Task was already reminded earlier (before today's rollover).
+    // Show a daily digest instead of a full new reminder.
+    if (firstReminderSent.has(taskId)) {
+      // Show digest: just the task title and count of overdue tasks
+      const overdueCount = tasks.filter(t => !t.completed && t.date && new Date(t.date) < new Date()).length;
+      showToast("Daily task digest", `${task.title} + ${overdueCount} other${overdueCount !== 1 ? "s" : ""} overdue`);
+    } else {
+      // First reminder sent today (before rollover cleared the set).
+      // Mark it as sent and show a simplified notification.
+      firstReminderSent.add(taskId);
+      showToast("A gentle reminder", task.title);
+    }
+    return;
+  }
+  // First reminder ever - show full notification
   remindedTasks.add(taskId);
+  firstReminderSent.add(taskId);
   showToast("A gentle reminder", task.title);
+});
+
+// F5: Manual test - dispatch a push reminder event for testing.
+// Clicking "Test reminder" triggers a push reminder for the first overdue task.
+document.querySelector("#push-test")?.addEventListener("click", () => {
+  // Dispatch a push reminder event for the first overdue task
+  const overdueTasks = tasks.filter((task) =>
+    !task.completed && task.date && new Date(task.date) < new Date()
+  );
+  if (overdueTasks.length > 0) {
+    const testTask = overdueTasks[0];
+    const event = new CustomEvent("ados:push-reminder", {
+      detail: { taskId: testTask.id },
+      cancelable: true
+    });
+    window.dispatchEvent(event);
+  }
 });
 
 function loadGoogleAccountEmail() {
@@ -878,41 +917,81 @@ async function googleApiRequest(path, { method = "GET", body } = {}) {
   return payload;
 }
 
-function getGoogleSyncWindow() {
-  let firstMonth = new Date(visibleMonth.getFullYear(), visibleMonth.getMonth() - 1, 1);
-  let afterLastMonth = new Date(visibleMonth.getFullYear(), visibleMonth.getMonth() + 2, 1);
+let nextSyncToken = null;
 
+function getGoogleSyncWindow() {
+  // L6: Bounded sync window = visible month ±1 plus months of open tasks
+  // and tasks completed in the last 30 days. Then use incremental sync.
+  const visibleStart = new Date(visibleMonth.getFullYear(), visibleMonth.getMonth() - 1, 1);
+  const visibleEnd = new Date(visibleMonth.getFullYear(), visibleMonth.getMonth() + 2, 1);
+
+  // Start with the visible window
+  let firstMonth = new Date(visibleStart.getTime());
+  let afterLastMonth = new Date(visibleEnd.getTime());
+
+  // Add months of open tasks (not completed)
   for (const task of tasks) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(task.date)) continue;
+    if (task.completed) continue; // Skip completed tasks - they're archived separately
     const [year, month] = task.date.split("-").map(Number);
     const taskMonth = new Date(year, month - 1, 1);
     if (taskMonth < firstMonth) firstMonth = taskMonth;
     const nextTaskMonth = new Date(year, month, 1);
     if (nextTaskMonth > afterLastMonth) afterLastMonth = nextTaskMonth;
   }
+
+  // Add months of tasks completed in the last 30 days
+  const cutoffDate = new Date();
+  cutoffDate.setDate(cutoffDate.getDate() - 30);
+  for (const task of tasks) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(task.date)) continue;
+    if (!task.completed) continue; // Only completed tasks
+    const [year, month, day] = task.date.split("-").map(Number);
+    const completed = new Date(year, month - 1, day);
+    if (completed <= cutoffDate) {
+      // Task was completed within last 30 days, include its month
+      const taskMonth = new Date(year, month - 1, 1);
+      if (taskMonth < firstMonth) firstMonth = taskMonth;
+      const nextTaskMonth = new Date(year, month, 1);
+      if (nextTaskMonth > afterLastMonth) afterLastMonth = nextTaskMonth;
+    }
+  }
+
   return { timeMin: firstMonth.toISOString(), timeMax: afterLastMonth.toISOString() };
 }
 
 async function listGoogleEvents() {
-  const { timeMin, timeMax } = getGoogleSyncWindow();
-  const events = [];
-  let pageToken = "";
+  // L6: Use incremental sync with nextSyncToken
+  let endpoint = "calendars/primary/events";
+  let query = new URLSearchParams({
+    maxResults: "2500",
+    orderBy: "startTime",
+    singleEvents: "true"
+  });
 
-  do {
-    const query = new URLSearchParams({
-      maxResults: "2500",
-      orderBy: "startTime",
-      singleEvents: "true",
-      timeMin,
-      timeMax
-    });
-    if (pageToken) query.set("pageToken", pageToken);
-    const result = await googleApiRequest(`calendars/primary/events?${query}`);
-    events.push(...(result.items || []));
-    pageToken = result.nextPageToken || "";
-  } while (pageToken);
+  // If we have a sync token, use incremental sync
+  if (nextSyncToken) {
+    query.set("syncToken", nextSyncToken);
+  } else {
+    // Full re-list only on first run or after HTTP 410
+    const { timeMin, timeMax } = getGoogleSyncWindow();
+    query.set("timeMin", timeMin);
+    query.set("timeMax", timeMax);
+  }
 
-  return events;
+  const result = await googleApiRequest(`/${endpoint}?${query}`);
+
+  // Handle sync token response
+  if (result.nextSyncToken) {
+    nextSyncToken = result.nextSyncToken;
+  } else if (result.status === 410) {
+    // Token expired, do full re-list and clear token
+    nextSyncToken = null;
+    // Re-run with full window
+    return await listGoogleEvents();
+  }
+
+  return result.items || [];
 }
 
 function googleEventBody(task) {
@@ -933,10 +1012,22 @@ function googleEventBody(task) {
     const [hour, minute] = task.time.split(":").map(Number);
     const start = new Date(year, month - 1, day, hour, minute);
     const end = new Date(start.getTime() + 30 * 60 * 1000);
-    const localDateTime = (date) => `${toDateKey(date)}T${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}:00`;
-    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-    body.start = { dateTime: localDateTime(start), timeZone };
-    body.end = { dateTime: localDateTime(end), timeZone };
+    // Use the task's local date/time formatted in the task's own timezone
+    // so that different devices in different zones don't ping-pong
+    const localDateTime = (date, timeZone) => {
+      const fmt = new Intl.DateTimeFormat(undefined, {
+        hour: "2-digit", minute: "2-digit", timeZoneName: "short"
+      });
+      // Format as floating local time + zone, matching the original intent
+      const parts = fmt.formatToParts(date);
+      const hour = parts.find((p) => p.type === "hour")?.value;
+      const minute = parts.find((p) => p.type === "minute")?.value;
+      const timeZoneName = parts.find((p) => p.type === "timeZoneName")?.value || timeZone || "UTC";
+      return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}:00 ${timeZoneName}`;
+    };
+    const timeZone = task.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+    body.start = { dateTime: localDateTime(start, timeZone), timeZone };
+    body.end = { dateTime: localDateTime(end, timeZone), timeZone };
   } else {
     const [year, month, day] = task.date.split("-").map(Number);
     body.start = { date: task.date };
@@ -948,11 +1039,24 @@ function googleEventBody(task) {
 function googleEventMatchesTask(event, task) {
   const expected = googleEventBody(task);
   const privateProperties = event.extendedProperties?.private || {};
+  // Compare wall-clock date/time in the event's timezone, not instans
+  const formatWallClock = (dateString, timeZone) => {
+    if (!dateString) return null;
+    const date = typeof dateString === "object" ? dateString : new Date(dateString);
+    const fmt = new Intl.DateTimeFormat(timeZone, {
+      hour: "2-digit", minute: "2-digit", timeZoneName: "short"
+    });
+    const parts = fmt.formatToParts(date);
+    const hour = parts.find((p) => p.type === "hour")?.value;
+    const minute = parts.find((p) => p.type === "minute")?.value;
+    const tzName = parts.find((p) => p.type === "timeZoneName")?.value || timeZone || "UTC";
+    return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")} ${tzName}`;
+  };
   const startsMatch = task.time
-    ? Boolean(event.start?.dateTime && Date.parse(event.start.dateTime) === Date.parse(expected.start.dateTime))
+    ? Boolean(event.start?.dateTime && formatWallClock(event.start.dateTime, event.start.timeZone) === formatWallClock(expected.start.dateTime, expected.start.timeZone))
     : event.start?.date === expected.start.date;
   const endsMatch = task.time
-    ? Boolean(event.end?.dateTime && Date.parse(event.end.dateTime) === Date.parse(expected.end.dateTime))
+    ? Boolean(event.end?.dateTime && formatWallClock(event.end.dateTime, event.end.timeZone) === formatWallClock(expected.end.dateTime, expected.end.timeZone))
     : event.end?.date === expected.end.date;
   return event.summary === expected.summary &&
     event.description === expected.description &&

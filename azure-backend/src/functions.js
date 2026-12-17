@@ -287,9 +287,16 @@ app.timer("sendReminders", {
             }), { TTL: 300, timeout: 15_000 });
             await reminders.settle(userId, item, "sent");
           } catch (error) {
-            const expired = error.statusCode === 404 || error.statusCode === 410;
-            await reminders.settle(userId, item, expired ? "expired" : "retry");
-            if (!expired) {
+            const isPermanent = [400, 401, 403, 404, 410, 413].includes(error.statusCode);
+            const isTransient = [429, 500, 502, 503, 504].includes(error.statusCode);
+            if (isPermanent) {
+              await reminders.settle(userId, item, "expired");
+            } else if (isTransient) {
+              await reminders.settle(userId, item, "retry");
+            } else {
+              await reminders.settle(userId, item, "retry");
+            }
+            if (isPermanent || isTransient) {
               context.error("Web Push delivery failed.", { statusCode: error.statusCode });
               break;
             }

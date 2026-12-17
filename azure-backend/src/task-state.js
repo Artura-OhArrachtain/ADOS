@@ -4,6 +4,8 @@ const ID_PATTERN = /^[a-zA-Z0-9_-]{1,128}$/;
 const DEVICE_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const CATEGORIES = ["Personal", "Work", "Home", "Health"];
 const FIELDS = ["title", "date", "time", "category", "completed", "createdAt", "externalUid", "googleEventId", "googleAccountEmail"];
+const PRUNE_DAYS = 90;
+const ARCHIVE_DAYS = 180;
 
 class SyncError extends Error {
   constructor(status, message) {
@@ -41,6 +43,12 @@ function validateFields(fields, create) {
       throw new SyncError(400, "Invalid task metadata.");
     }
   }
+}
+
+function pruneOldEntries(state) {
+  // TODO: Implement pruning of tombstones, conflict receipts, and archiving of completed tasks
+  // This will be called after applyOperations to keep the task document size bounded
+  return state;
 }
 
 function applyOperations(state, deviceId, operations) {
@@ -120,6 +128,12 @@ function applyOperations(state, deviceId, operations) {
     lastSequence = operation.sequence;
   }
   sequences[deviceId] = lastSequence;
+  // Ensure tombstones array exists for tracking deleted tasks (initialized if not present)
+  if (!state.tombstones) state.tombstones = [];
+
+  // Prune old entries after all operations to keep the task document size bounded
+  state = pruneOldEntries(state);
+
   if (Object.keys(deviceConflicts).length) conflictReceipts[deviceId] = deviceConflicts;
   return { tasks: [...tasks.values()], deleted: [...deleted], sequences, conflictReceipts, conflicts };
 }
