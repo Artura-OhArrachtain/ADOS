@@ -9,6 +9,8 @@ export interface Task {
   externalUid?: string;
   googleEventId?: string;
   googleAccountEmail?: string;
+  repeatUntil?: string; // Task repeats until this date (inclusive), format: YYYY-MM-DD
+  repeatType?: "daily" | "weekly" | "monthly"; // Repeat frequency
 }
 
 export interface Backup {
@@ -25,7 +27,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function isTask(value: unknown): value is Task {
   if (!isRecord(value)) return false;
   const allowed = ["id", "title", "date", "time", "category", "completed", "createdAt",
-    "externalUid", "googleEventId", "googleAccountEmail"];
+    "externalUid", "googleEventId", "googleAccountEmail", "repeatUntil", "repeatType"];
   if (Object.keys(value).some((key) => !allowed.includes(key)) ||
       typeof value.id !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(value.id) ||
       typeof value.title !== "string" || !value.title.trim() || value.title.length > 120 ||
