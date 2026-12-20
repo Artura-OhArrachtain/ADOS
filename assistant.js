@@ -808,10 +808,54 @@ async function askPal(followUp) {
     if (typeof fullAnswer !== "string") throw new Error("Pal returned an invalid answer.");
 
     const answerIndex = 0; // Since we're using context from excerpts, use the first/excerpt index
+
+    // Split answer into sections by double newline delimiter
+    const sections = fullAnswer.split(/\n\n+/).filter((s) => s.trim().length > 0);
+
     answerElement.replaceChildren();
-    const response = document.createElement("p");
-    response.textContent = fullAnswer;
-    answerElement.append(response);
+
+    if (sections.length > 1) {
+      // Multi-section answer: display as tabs
+      const tabsContainer = document.createElement("div");
+      tabsContainer.className = "pal-answer-tabs";
+
+      const sectionsContainer = document.createElement("div");
+      sectionsContainer.className = "pal-answer-sections";
+
+      // Create tabs for each section
+      sections.forEach((sectionText, i) => {
+        const tabButton = document.createElement("button");
+        tabButton.className = "pal-answer-tab" + (i === 0 ? " pal-answer-active" : "");
+        tabButton.textContent = `Section ${i + 1}`;
+        tabButton.setAttribute("aria-controls", `pal-section-${i}`);
+        tabButton.addEventListener("click", () => {
+          // Remove active class from all tabs
+          document.querySelectorAll(".pal-answer-tab").forEach((tb) => tb.classList.remove("pal-answer-active"));
+          // Remove active class from all sections
+          document.querySelectorAll(".pal-answer-section").forEach((sc) => sc.classList.remove("pal-answer-active"));
+          // Add active class to clicked tab and corresponding section
+          tabButton.classList.add("pal-answer-active");
+          const section = document.getElementById(`pal-section-${i}`);
+          if (section) section.classList.add("pal-answer-active");
+        });
+        tabsContainer.append(tabButton);
+
+        const sectionDiv = document.createElement("div");
+        sectionDiv.className = "pal-answer-section" + (i === 0 ? " pal-answer-active" : "");
+        sectionDiv.id = `pal-section-${i}`;
+        sectionDiv.textContent = sectionText;
+        sectionsContainer.append(sectionDiv);
+      });
+
+      answerElement.append(tabsContainer, sectionsContainer);
+    } else {
+      // Single section: display as before
+      const response = document.createElement("p");
+      response.textContent = fullAnswer;
+      answerElement.append(response);
+    }
+
+    // Source excerpts remain the same regardless of section count
     for (const excerpt of [excerpts[answerIndex]]) {
       const source = document.createElement("details");
       const heading = document.createElement("summary");

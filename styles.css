@@ -259,6 +259,75 @@ h1 { margin-bottom: 7px; font-size: clamp(29px, 4vw, 37px); font-weight: 700; }
 .analytics-table th, .analytics-table td { padding: 10px 8px; border-bottom: 1px solid var(--border); }
 .analytics-table th { font-weight: 600; }
 .pal-section-nav { margin: 18px 0; }
+
+/* Multi-section answer tabs */
+.pal-answer-tabs {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 12px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.pal-answer-tabs::-webkit-scrollbar {
+  display: none;
+}
+.pal-answer-tab {
+  flex: 0 0 auto;
+  background: var(--accent-soft);
+  border: 1px solid var(--border);
+  border-radius: 10px 10px 0 0;
+  padding: 8px 16px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  cursor: pointer;
+  transition: all 0.16s;
+  white-space: nowrap;
+}
+.pal-answer-tab:hover:not(.pal-answer-active) {
+  background: var(--accent-badge);
+  color: var(--accent-badge-ink);
+}
+.pal-answer-tab.pal-answer-active {
+  background: var(--accent);
+  color: #fff;
+  border-bottom: 2px solid var(--accent);
+}
+.pal-answer-section {
+  display: none;
+  padding: 12px 16px;
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  border-top: 0;
+  border-radius: 0 0 10px 10px;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.pal-answer-section.pal-answer-active {
+  display: block;
+}
+
+@media (max-width: 760px) {
+  .pal-answer-tabs {
+    overflow-x: auto;
+  }
+  .pal-answer-tab {
+    flex: 0 0 100%;
+    border-radius: 10px 10px 0 0;
+  }
+  .pal-answer-tab.pal-answer-active {
+    border-bottom: 2px solid var(--accent);
+    border-radius: 10px 10px 0 0;
+  }
+  .pal-answer-sections {
+    overflow-x: hidden;
+  }
+  .pal-answer-section {
+    border-radius: 10px;
+  }
+}
 .assistant-card label { display: block; margin: 9px 0; color: var(--muted); font-size: 12px; }
 .assistant-card textarea { display: block; width: 100%; margin-bottom: 10px; padding: 10px; border: 1px solid var(--border); border-radius: 9px; color: var(--ink); background: var(--card-bg); resize: vertical; }
 .assistant-card input[type="text"], .assistant-card select { max-width: 100%; padding: 9px; border: 1px solid var(--border); border-radius: 9px; color: var(--ink); background: var(--card-bg); }
