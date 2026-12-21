@@ -219,6 +219,7 @@ h1 { margin-bottom: 7px; font-size: clamp(29px, 4vw, 37px); font-weight: 700; }
 .heading-sparkle { color: var(--gold); font-size: 13px; vertical-align: 3px; }
 .task-count { color: var(--muted); font-size: 11px; }
 .task-list { display: grid; gap: 9px; }
+.completed-show-more { margin-top: 12px; }
 .task-card { display: flex; align-items: center; gap: 13px; padding: 13px 15px; min-height: 63px; background: var(--card-bg); border: 1px solid var(--border); border-radius: 12px; transition: transform .16s, box-shadow .16s; }
 .task-card:hover { transform: translateY(-1px); box-shadow: 0 5px 15px #2b153d09; }
 .task-check { appearance: none; width: 19px; height: 19px; border: 1.5px solid var(--accent-ring); border-radius: 7px; background: transparent; flex: 0 0 19px; cursor: pointer; position: relative; }

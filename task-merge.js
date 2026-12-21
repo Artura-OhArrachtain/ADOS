@@ -5,7 +5,17 @@ function mergeTaskChanges(before, after, latest) {
   const desired = new Map(after.map((task) => [task.id, task]));
   const merged = new Map(latest.map((task) => [task.id, structuredClone(task)]));
   let conflicts = 0;
-  const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const equal = (a, b) => {
+    if (Object.is(a, b)) return true;
+    if (Array.isArray(a) || Array.isArray(b)) {
+      return Array.isArray(a) && Array.isArray(b) && a.length === b.length &&
+        a.every((value, index) => equal(value, b[index]));
+    }
+    if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+    const keys = Object.keys(a);
+    return keys.length === Object.keys(b).length &&
+      keys.every((key) => Object.hasOwn(b, key) && equal(a[key], b[key]));
+  };
   const preserveCopy = (task) => {
     const copy = structuredClone(task);
     copy.id = crypto.randomUUID();

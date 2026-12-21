@@ -502,6 +502,23 @@ test("a follow-up keeps the previous source excerpt and needs a first question",
   assert.equal(pal.workerRequests.length, asked, "a follow-up never reuses another account's source");
 });
 
+test("history writes stop if the signed-in account changes while its token is fetched", async () => {
+  const pal = createPal();
+  await new Promise(setImmediate);
+  const requestCount = pal.requests.length;
+  pal.context.window.ADOSAzureSync.accessToken = async () => {
+    pal.setAccount("another-account");
+    return "token";
+  };
+
+  await assert.rejects(
+    pal.context.historyRequest({ action: "add", id: "cross-account" }, "account"),
+    /signed-in account changed/i
+  );
+  assert.equal(pal.requests.length, requestCount);
+  assert.equal(pal.history.length, 0);
+});
+
 test("answers go to history, which saves to a notebook with an origin, deletes and clears", async () => {
   const pal = createPal();
   await new Promise(setImmediate);

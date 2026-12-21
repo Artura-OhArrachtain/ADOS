@@ -93,10 +93,12 @@ test("retries a lost acknowledgement without duplicating offline task edits", as
   let requests = 0;
   client.context.fetch = async (_url, options) => {
     const body = JSON.parse(options.body);
-    server = taskState.applyOperations(server, body.deviceId, body.operations);
+    server = taskState.applyOperations(server, body.deviceId, body.operations, {
+      acknowledgedSequence: body.acknowledgedSequence
+    });
     if (++requests === 1) throw new TypeError("Connection lost after server accepted the request");
     return { ok: true, status: 200, json: async () => ({
-      tasks: server.tasks, sequence: server.sequences[deviceId], conflicts: server.conflicts
+      accountId, tasks: server.tasks, sequence: server.sequences[deviceId], conflicts: server.conflicts
     }) };
   };
   vm.runInContext(`accountId = "${accountId}"; nativeToken = "token"; nativeTokenExpires = Date.now() + 60000`, client.context);
@@ -181,14 +183,14 @@ test("offline web token renewal is retryable while other auth errors remain visi
 });
 
 test("unchanged sync results do not notify task listeners", async () => {
-  const client = createClient({ response: { accountId, tasks: [task] } });
+  const client = createClient({ response: { accountId, tasks: [task], sequence: 0, conflicts: [] } });
   vm.runInContext(`accountId = "${accountId}"; nativeToken = "token"; nativeTokenExpires = Date.now() + 60000`, client.context);
   await vm.runInContext("synchronize()", client.context);
   assert.deepEqual(client.writes, [false, false]);
 });
 
 test("remote changes update the visible tasks", async () => {
-  const client = createClient({ response: { accountId, tasks: [{ ...task, completed: true }] } });
+  const client = createClient({ response: { accountId, tasks: [{ ...task, completed: true }], sequence: 0, conflicts: [] } });
   vm.runInContext(`accountId = "${accountId}"; nativeToken = "token"; nativeTokenExpires = Date.now() + 60000`, client.context);
   await vm.runInContext("synchronize()", client.context);
   assert.deepEqual(client.writes, [false, true]);
@@ -228,7 +230,7 @@ test("an expired request from an old session cannot sign out a newer session", a
 test("user recovery preserves a locally edited task rejected after a remote deletion", async () => {
   const edited = { ...task, completed: true };
   const client = createClient({
-    response: { tasks: [], sequence: 1, conflicts: ["a"] },
+    response: { accountId, tasks: [], sequence: 1, conflicts: ["a"] },
     initialRecord: {
       accountId, tasks: [edited],
       journal: { deviceId, sequence: 0, operations: [], snapshot: [task] }
@@ -251,7 +253,7 @@ test("user recovery keeps both versions of a conflicting same-field edit", async
   const local = { ...task, title: "local" };
   const remote = { ...task, title: "remote" };
   const client = createClient({
-    response: { tasks: [remote], sequence: 1, conflicts: ["a"] },
+    response: { accountId, tasks: [remote], sequence: 1, conflicts: ["a"] },
     initialRecord: {
       accountId, tasks: [local],
       journal: { deviceId, sequence: 0, operations: [], snapshot: [task] }
@@ -264,6 +266,25 @@ test("user recovery keeps both versions of a conflicting same-field edit", async
   assert.deepEqual(recovered.tasks.map(({ title }) => title).sort(), ["local", "remote"]);
   assert.equal(recovered.journal.operations[0].type, "create");
   vm.runInContext("clearTimeout(syncTimer)", client.context);
+});
+
+test("a device beyond retention rebases without discarding local task changes", async () => {
+  const local = { ...task, title: "offline edit" };
+  const client = createClient({
+    response: { accountId, tasks: [task], sequence: 0, conflicts: [], resetRequired: true },
+    initialRecord: {
+      accountId,
+      tasks: [local],
+      journal: { deviceId, sequence: 12, acknowledgedSequence: 12, operations: [], snapshot: [task] }
+    }
+  });
+  vm.runInContext(`accountId = "${accountId}"; nativeToken = "token"; nativeTokenExpires = Date.now() + 60000`, client.context);
+  await vm.runInContext("synchronize()", client.context);
+  const rebased = client.record();
+  assert.equal(rebased.tasks.length, 2);
+  assert.ok(rebased.tasks.some((item) => item.title === "offline edit"));
+  assert.equal(rebased.journal.acknowledgedSequence, 0);
+  assert.equal(rebased.journal.operations[0].type, "create");
 });
 
 // Fires every automatic trigger the app has: the minute timer, coming online, focus and a task edit.
@@ -323,7 +344,9 @@ test("a permanent rejection while syncing pauses, keeps the local change, and re
         return { ok: false, status: 413, json: async () => ({ error: "Task sync storage limit reached; your tasks remain on this device." }) };
       }
       const body = JSON.parse(options.body);
-      return { ok: true, status: 200, json: async () => ({ tasks: [local], sequence: body.operations.at(-1).sequence, conflicts: [] }) };
+      return { ok: true, status: 200, json: async () => ({
+        accountId, tasks: [local], sequence: body.operations.at(-1)?.sequence || body.acknowledgedSequence, conflicts: []
+      }) };
     }
   });
   vm.runInContext(`accountId = "${accountId}"; nativeToken = "token"; nativeTokenExpires = Date.now() + 60000; scheduleSync(0)`, client.context);
@@ -357,7 +380,7 @@ test("a task conflict shows Keep both versions without also pausing sync", async
   const timers = fakeTimers();
   const client = createClient({
     timers,
-    response: { tasks: [], sequence: 1, conflicts: ["a"] },
+    response: { accountId, tasks: [], sequence: 1, conflicts: ["a"] },
     initialRecord: { accountId, tasks: [{ ...task, completed: true }], journal: { deviceId, sequence: 0, operations: [], snapshot: [task] } }
   });
   vm.runInContext(`accountId = "${accountId}"; nativeToken = "token"; nativeTokenExpires = Date.now() + 60000; scheduleSync(0)`, client.context);

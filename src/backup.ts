@@ -6,6 +6,7 @@ export interface Task {
   category: string;
   completed: boolean;
   createdAt: number;
+  completedAt?: number;
   externalUid?: string;
   googleEventId?: string;
   googleAccountEmail?: string;
@@ -24,10 +25,16 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+function isDateKey(value: unknown): value is string {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00Z`);
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+
 function isTask(value: unknown): value is Task {
   if (!isRecord(value)) return false;
   const allowed = ["id", "title", "date", "time", "category", "completed", "createdAt",
-    "externalUid", "googleEventId", "googleAccountEmail", "repeatUntil", "repeatType"];
+    "completedAt", "externalUid", "googleEventId", "googleAccountEmail", "repeatUntil", "repeatType"];
   if (Object.keys(value).some((key) => !allowed.includes(key)) ||
       typeof value.id !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(value.id) ||
       typeof value.title !== "string" || !value.title.trim() || value.title.length > 120 ||
@@ -36,11 +43,12 @@ function isTask(value: unknown): value is Task {
       typeof value.category !== "string" || !["Personal", "Work", "Home", "Health"].includes(value.category) ||
       typeof value.completed !== "boolean" ||
       typeof value.createdAt !== "number" || !Number.isSafeInteger(value.createdAt) || value.createdAt < 0) return false;
-  if (value.date) {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(value.date)) return false;
-    const parsed = new Date(`${value.date}T00:00:00Z`);
-    if (!Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value.date) return false;
-  }
+  if (Object.hasOwn(value, "completedAt") &&
+      (typeof value.completedAt !== "number" || !Number.isSafeInteger(value.completedAt) || value.completedAt < 0)) return false;
+  if (value.date && !isDateKey(value.date)) return false;
+  if (Object.hasOwn(value, "repeatUntil") && !isDateKey(value.repeatUntil)) return false;
+  if (Object.hasOwn(value, "repeatType") &&
+      (typeof value.repeatType !== "string" || !["daily", "weekly", "monthly"].includes(value.repeatType))) return false;
   for (const key of ["externalUid", "googleEventId", "googleAccountEmail"]) {
     if (Object.hasOwn(value, key) && (typeof value[key] !== "string" || value[key].length > 1024)) return false;
   }

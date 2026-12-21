@@ -9,7 +9,7 @@ const { createWebPushStore } = require("./web-push-store");
 const { createAssistantStore } = require("./assistant-store");
 const { publicSearch } = require("./public-search");
 const { verifyAccessToken } = require("./auth");
-const { verifyGoogleIdToken, googleAuthMiddleware } = require("./google-auth");
+const { verifyGoogleIdToken } = require("./google-auth");
 const webPush = require("web-push");
 
 let store;
@@ -51,6 +51,24 @@ async function authenticate(request) {
   const header = request.headers.get("authorization") || "";
   const match = /^Bearer ([^\s]+)$/i.exec(header);
   if (!match) throw new SyncError(401, "Sign in to synchronize tasks.");
+  if (match[1].length > 16_384) throw new SyncError(401, "Your sign-in has expired or is invalid.");
+
+  let issuer;
+  try {
+    const parts = match[1].split(".");
+    issuer = parts.length === 3 ? JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8")).iss : "";
+  } catch {
+    issuer = "";
+  }
+  if (issuer === "accounts.google.com" || issuer === "https://accounts.google.com") {
+    if (!process.env.GOOGLE_CLIENT_ID) throw new Error("Google identity is not configured.");
+    try {
+      return (await verifyGoogleIdToken(match[1])).accountId;
+    } catch {
+      throw new SyncError(401, "Your Google sign-in has expired or is invalid.");
+    }
+  }
+
   const tenant = process.env.ENTRA_TENANT_ID;
   const audience = process.env.ENTRA_API_AUDIENCE;
   const authority = process.env.ENTRA_AUTHORITY_HOST;
@@ -78,10 +96,14 @@ async function handler(request, context) {
       throw new SyncError(400, "Task sync request must be valid JSON.");
     }
     if (!body || typeof body !== "object" || Array.isArray(body) ||
-        Object.keys(body).some((key) => !["deviceId", "operations"].includes(key))) {
+        Object.keys(body).some((key) => !["deviceId", "operations", "acknowledgedSequence"].includes(key))) {
       throw new SyncError(400, "Invalid task sync request.");
     }
-    return { jsonBody: await taskStore.apply(userId, body.deviceId, body.operations) };
+    return {
+      jsonBody: await taskStore.apply(userId, body.deviceId, body.operations, {
+        acknowledgedSequence: body.acknowledgedSequence
+      })
+    };
   } catch (error) {
     if (error instanceof SyncError) {
       return { status: error.status, jsonBody: { error: error.message, ...(error.reason ? { reason: error.reason } : {}) } };
@@ -96,6 +118,51 @@ app.http("tasks", {
   methods: ["GET", "POST"],
   authLevel: "anonymous",
   handler
+});
+
+app.http("taskArchive", {
+  route: "tasks/archive",
+  methods: ["GET", "POST"],
+  authLevel: "anonymous",
+  handler: async (request, context) => {
+    try {
+      const userId = await authenticate(request);
+      const taskStore = getStore();
+      if (request.method === "GET") {
+        const url = new URL(request.url);
+        const continuationToken = url.searchParams.get("continuationToken") || "";
+        if (url.searchParams.size > (continuationToken ? 1 : 0) || continuationToken.length > 10_000) {
+          throw new SyncError(400, "Invalid task archive page request.");
+        }
+        return { jsonBody: await taskStore.readArchive(userId, continuationToken) };
+      }
+
+      const text = await request.text();
+      if (Buffer.byteLength(text, "utf8") > 5000) throw new SyncError(413, "Task archive request is too large.");
+      let body;
+      try {
+        body = JSON.parse(text);
+      } catch (error) {
+        if (!(error instanceof SyntaxError)) throw error;
+        throw new SyncError(400, "Task archive request must be valid JSON.");
+      }
+      if (!body || typeof body !== "object" || Array.isArray(body) ||
+          Object.keys(body).some((key) => !["action", "id"].includes(key)) ||
+          !["restore", "delete"].includes(body.action) || typeof body.id !== "string") {
+        throw new SyncError(400, "Invalid archived task request.");
+      }
+      const result = body.action === "restore"
+        ? await taskStore.restoreArchived(userId, body.id)
+        : await taskStore.deleteArchived(userId, body.id);
+      return { jsonBody: result };
+    } catch (error) {
+      if (error instanceof SyncError) {
+        return { status: error.status, jsonBody: { error: error.message } };
+      }
+      context.error("Task archive request failed.", error);
+      return { status: 500, jsonBody: { error: "Task archive request failed. Please try again." } };
+    }
+  }
 });
 
 async function assistantHandler(request, context) {
@@ -275,42 +342,48 @@ app.http("googleSignIn", {
   methods: ["POST"],
   authLevel: "anonymous",
   async handler(request, context) {
-    try {
-      const text = await request.text();
-      let body;
-      try {
-        body = JSON.parse(text);
-      } catch (error) {
-        return { status: 400, jsonBody: { error: "Invalid JSON body" } };
-      }
-
-      const { idToken } = body;
-
-      if (!idToken) {
-        return { status: 400, jsonBody: { error: "Missing idToken" } };
-      }
-
-      const userClaims = await verifyGoogleIdToken(idToken);
-
-      // Scope Pal's session_id to the logged-in Google user
-      // Format: ados-{userId}-default
-      const palSessionId = `ados-${userClaims.userId}-default`;
-
-      // Return user info and session ID for client-side use
-      return {
-        jsonBody: {
-          userId: userClaims.userId,
-          email: userClaims.email,
-          name: userClaims.name,
-          palSessionId,
-          // Additional user info for scoping ADOS notebooks
-          scope: `ados-${userClaims.userId}-default`
-        }
-      };
-    } catch (error) {
-      context.error("Google sign-in failed.", error);
-      return { status: 401, jsonBody: { error: error.message || "Google sign-in failed" } };
+    const text = await request.text();
+    if (Buffer.byteLength(text, "utf8") > 16_384) {
+      return { status: 413, jsonBody: { error: "Google sign-in request is too large." } };
     }
+    let body;
+    try {
+      body = JSON.parse(text);
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+      return { status: 400, jsonBody: { error: "Invalid JSON body." } };
+    }
+    if (!body || typeof body !== "object" || Array.isArray(body) ||
+        Object.keys(body).some((key) => key !== "idToken")) {
+      return { status: 400, jsonBody: { error: "Invalid Google sign-in request." } };
+    }
+    if (typeof body.idToken !== "string" || !body.idToken) {
+      return { status: 400, jsonBody: { error: "Missing Google ID token." } };
+    }
+    if (!process.env.GOOGLE_CLIENT_ID) {
+      context.error("Google sign-in is not configured.");
+      return { status: 500, jsonBody: { error: "Google sign-in is not configured." } };
+    }
+
+    let userClaims;
+    try {
+      userClaims = await verifyGoogleIdToken(body.idToken);
+    } catch (error) {
+      context.error("Google ID token verification failed.", error);
+      return { status: 401, jsonBody: { error: "Google sign-in failed. Check the account and try again." } };
+    }
+
+    const palSessionId = `ados-${userClaims.userId}-default`;
+    return {
+      jsonBody: {
+        userId: userClaims.userId,
+        accountId: userClaims.accountId,
+        email: userClaims.email,
+        name: userClaims.name,
+        palSessionId,
+        scope: palSessionId
+      }
+    };
   }
 });
 

@@ -26,6 +26,9 @@ test("backup rejects invalid JSON, versions, duplicate IDs and invalid task fiel
     JSON.stringify({ ...backup, version: 2 }),
     JSON.stringify({ ...backup, tasks: [task, task] }),
     JSON.stringify({ ...backup, tasks: [{ ...task, date: "2026-02-31" }] }),
+    JSON.stringify({ ...backup, tasks: [{ ...task, completedAt: "yesterday" }] }),
+    JSON.stringify({ ...backup, tasks: [{ ...task, repeatType: "yearly" }] }),
+    JSON.stringify({ ...backup, tasks: [{ ...task, repeatUntil: "2026-02-31" }] }),
     JSON.stringify({ ...backup, tasks: [{ ...task, extra: true }] }),
     JSON.stringify({ ...backup, pal: { items: [] } })
   ]) {

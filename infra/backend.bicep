@@ -4,6 +4,7 @@ param location string = resourceGroup().location
 param customerTenantId string = '8c8b6806-8fd0-4d14-9d1b-d75bd19db727'
 param apiAudience string = '807f88b2-6637-47b0-8c7b-0b5bfc19f617'
 param authorityHost string = 'adoscustomers.ciamlogin.com'
+param googleClientId string = '514393405021-cp3m1cdk6ms58v0e7d099nok39loftdl.apps.googleusercontent.com'
 param webPushPublicKey string = ''
 
 var suffix = uniqueString(subscription().id, resourceGroup().id)
@@ -219,6 +220,7 @@ resource app 'Microsoft.Web/sites@2024-11-01' = {
         { name: 'ENTRA_TENANT_ID', value: customerTenantId }
         { name: 'ENTRA_API_AUDIENCE', value: apiAudience }
         { name: 'ENTRA_AUTHORITY_HOST', value: authorityHost }
+        { name: 'GOOGLE_CLIENT_ID', value: googleClientId }
         { name: 'WEB_PUSH_PUBLIC_KEY', value: webPushPublicKey }
         { name: 'WEB_PUSH_PRIVATE_KEY', value: '@Microsoft.KeyVault(VaultName=adoskv${suffix};SecretName=web-push-private-key)' }
         { name: 'WEB_PUSH_SUBJECT', value: 'https://kind-pond-0d7c21c1e.6.azurestaticapps.net/' }

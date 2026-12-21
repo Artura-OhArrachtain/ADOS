@@ -284,12 +284,6 @@
             </div>
             <p class="google-connection-status" id="google-connection-status" role="status" aria-live="polite"></p>
             <p class="google-privacy-note">Google access tokens stay in memory, not on this device. ADOS keeps a local view of read-only Google events and all task changes while syncing is interrupted. Reconnect after reopening the app or when your session expires. <a href="GOOGLE_CALENDAR_SETUP.md" target="_blank" rel="noopener">Set up Google sign-in</a></p>
-<div id="google-signin-button" class="google-actions" style="margin-top: 12px; display: none;">
-  <button class="calendar-action-button" id="gsi-signin-btn" type="button">Sign in with Google</button>
-  <div id="gsi-spinner" class="calendar-help" style="display: none; margin-left: 8px; font-size: 0.85em;">Signing in...</div>
-</div>
-
-
           </section>
           <section class="google-connection-card" aria-label="Push reminder settings">
             <div class="google-connection-header">
@@ -311,16 +305,18 @@
               <div>
                 <p class="eyebrow">TASK SYNC</p>
                 <h2>Keep tasks together across devices</h2>
-                <p class="google-connection-copy">Sign in with an email code. Tasks stay on this device when signed out; different accounts stay separate.</p>
+                <p class="google-connection-copy">Sign in with an email code or Google. Tasks stay on this device when signed out; different accounts stay separate.</p>
               </div>
               <div class="google-actions">
                 <button class="calendar-action-button" id="sync-sign-in" type="button">Sign in</button>
+                <button class="calendar-action-button secondary" id="sync-google-native" type="button" hidden>Sign in with Google</button>
                 <button class="calendar-action-button secondary" id="sync-with-biometric" type="button" disabled hidden>Biometric</button>
                 <button class="calendar-action-button secondary" id="sync-now" type="button" disabled>Sync now</button>
                 <button class="calendar-action-button secondary" id="sync-recover" type="button" hidden>Keep both versions</button>
                 <button class="calendar-action-button secondary" id="sync-sign-out" type="button" hidden>Sign out</button>
               </div>
             </div>
+            <div id="google-signin-button" class="google-actions" aria-label="Sign in with Google" hidden></div>
             <p class="google-connection-status" id="sync-status" role="status" aria-live="polite">Checking task sync…</p>
           </section>
           <section class="google-connection-card" aria-label="Appearance and installation">
@@ -418,6 +414,7 @@
             <h2>Already done <span aria-hidden="true">✓</span></h2>
           </div>
           <div class="task-list" id="completed-task-list" aria-live="polite"></div>
+          <button id="completed-show-more" class="calendar-action-button secondary completed-show-more" type="button" hidden>Show more</button>
         </section>
 
         <footer class="footer-note">Made for real brains, real days, and starting again. <span aria-hidden="true">♡</span></footer>

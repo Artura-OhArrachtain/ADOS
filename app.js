@@ -9,6 +9,7 @@ const GOOGLE_ACCOUNT_KEY = "daylight.google.email.v1";
 const GOOGLE_DELETE_QUEUE_KEY = "daylight.google.delete-queue.v1";
 const GOOGLE_EVENT_SNAPSHOT_PREFIX = "daylight.google.events.v1.";
 const GOOGLE_CALENDAR_SCOPE = "https://www.googleapis.com/auth/calendar.events.owned";
+const TASK_ARCHIVE_URL = "https://adosapikwm7bygfcajwe.azurewebsites.net/api/tasks/archive";
 const THEMES = ["garden", "lavender", "sunrise", "sky", "dark", "custom"];
 let today = new Date();
 let todayKey = toDateKey(today);
@@ -17,6 +18,12 @@ const firstReminderSent = new Set();    // Tasks that have received their FIRST 
 let activeAccountId = localStorage.getItem(ACTIVE_ACCOUNT_KEY) || "";
 let tasks = loadTasks();
 let savedTaskView = structuredClone(tasks);
+let completedVisibleCount = 50;
+let archivedTasks = [];
+let archiveContinuationToken = "";
+let archiveExhausted = false;
+let archiveLoading = false;
+let archiveAccountId = "";
 const pendingTaskSaves = [];
 let pendingRollovers = [];
 let taskSavePromise = null;
@@ -28,6 +35,7 @@ let googleAccessToken = null;
 let googleTokenExpiresAt = 0;
 let googleTokenTimer = 0;
 let googleNativeAuthInitialization = null;
+let googleNativeAuthScopes = null;
 const initialGoogleSnapshot = loadGoogleEventSnapshot(googleAccountEmail);
 let googleEvents = initialGoogleSnapshot.events;
 let googleEventsSyncedAt = initialGoogleSnapshot.updatedAt;
@@ -560,6 +568,8 @@ function renderGoogleEventsForSelectedDate() {
 }
 
 function render() {
+  const cloudAccountId = window.ADOSAzureSync?.accountId() || "";
+  if (archiveAccountId !== cloudAccountId) resetCompletedArchive(cloudAccountId);
   const todayTasks = tasks.filter((task) => task.date === todayKey);
   const todayOpen = todayTasks.filter((task) => !task.completed);
   const completedToday = todayTasks.filter((task) => task.completed).length;
@@ -577,11 +587,114 @@ function render() {
   renderCalendar();
 
   const openTasks = tasks.filter((task) => !task.completed);
-  const completedTasks = tasks.filter((task) => task.completed);
+  const completedTasks = sortTasks(tasks.filter((task) => task.completed)).reverse();
   document.querySelector("#all-task-count").textContent = `${openTasks.length} ${openTasks.length === 1 ? "task" : "tasks"}`;
   renderList(document.querySelector("#all-task-list"), openTasks, "Your list is clear.", "Add a task above in Today when something comes to mind.", true);
-  renderList(document.querySelector("#completed-task-list"), sortTasks(completedTasks).reverse(), "Nothing checked off just yet.", "That’s okay—start wherever you are.", true);
+  const visibleCompleted = completedTasks.slice(0, completedVisibleCount);
+  const visibleIds = new Set(visibleCompleted.map((task) => task.id));
+  renderList(
+    document.querySelector("#completed-task-list"),
+    [...visibleCompleted, ...archivedTasks.filter((task) => !visibleIds.has(task.id))],
+    "Nothing checked off just yet.",
+    "That’s okay—start wherever you are.",
+    true
+  );
+  const showMore = document.querySelector("#completed-show-more");
+  showMore.hidden = completedVisibleCount >= completedTasks.length &&
+    (!cloudAccountId || archiveExhausted);
+  showMore.disabled = archiveLoading;
+  showMore.textContent = archiveLoading ? "Loading…" : "Show more";
   renderAnalytics();
+}
+
+function resetCompletedArchive(accountId = window.ADOSAzureSync?.accountId() || "") {
+  archiveAccountId = accountId;
+  completedVisibleCount = 50;
+  archivedTasks = [];
+  archiveContinuationToken = "";
+  archiveExhausted = false;
+  archiveLoading = false;
+}
+
+async function archiveRequest(body, continuationToken = "") {
+  const accountId = window.ADOSAzureSync?.accountId();
+  if (!accountId || accountId !== activeAccountId) {
+    throw new Error("Sign in to task sync to manage archived tasks.");
+  }
+  const token = await window.ADOSAzureSync.accessToken();
+  if (window.ADOSAzureSync.accountId() !== accountId || activeAccountId !== accountId) {
+    throw new Error("The signed-in account changed during the archive request.");
+  }
+  const url = new URL(TASK_ARCHIVE_URL);
+  if (continuationToken) url.searchParams.set("continuationToken", continuationToken);
+  const response = await fetch(url.href, {
+    method: body ? "POST" : "GET",
+    headers: body
+      ? { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }
+      : { Authorization: `Bearer ${token}` },
+    body: body ? JSON.stringify(body) : undefined,
+    cache: "no-store"
+  });
+  let payload;
+  try {
+    payload = await response.json();
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    throw new Error(`Task archive returned an invalid response (HTTP ${response.status}).`);
+  }
+  if (!response.ok) throw new Error(payload.error || `Task archive failed (HTTP ${response.status}).`);
+  if (!body && (!Array.isArray(payload.tasks) ||
+      !(payload.continuationToken === null || typeof payload.continuationToken === "string"))) {
+    throw new Error("Task archive returned an invalid page.");
+  }
+  return payload;
+}
+
+async function showMoreCompleted() {
+  const completedCount = tasks.filter((task) => task.completed).length;
+  if (completedVisibleCount < completedCount) {
+    completedVisibleCount += 50;
+    render();
+    return;
+  }
+  const accountId = window.ADOSAzureSync?.accountId();
+  if (!accountId || accountId !== activeAccountId || archiveExhausted || archiveLoading) return;
+  archiveLoading = true;
+  render();
+  try {
+    const page = await archiveRequest(null, archiveContinuationToken);
+    if (archiveAccountId !== accountId || activeAccountId !== accountId) return;
+    archivedTasks.push(...page.tasks);
+    archiveContinuationToken = page.continuationToken || "";
+    archiveExhausted = !archiveContinuationToken;
+  } catch (error) {
+    console.error("Could not load archived tasks.", error);
+    showToast("Archived tasks couldn’t be loaded", error.message);
+  } finally {
+    archiveLoading = false;
+    render();
+  }
+}
+
+async function changeArchivedTask(action, task, control) {
+  control.disabled = true;
+  try {
+    await archiveRequest({ action, id: task.id });
+    archivedTasks = archivedTasks.filter((item) => item.id !== task.id);
+    if (action === "delete") {
+      queueGoogleDeletion(task);
+      scheduleGoogleSync();
+      showToast("Archived task deleted", "The task was removed from your archive.");
+    } else {
+      window.dispatchEvent(new Event("ados:tasks-changed"));
+      showToast("Task reopened", "The task is returning to your active list.");
+    }
+    render();
+  } catch (error) {
+    console.error(`Could not ${action} archived task.`, error);
+    showToast("Archived task couldn’t be updated", error.message);
+    control.disabled = false;
+  }
 }
 
 function renderCalendar() {
@@ -827,22 +940,42 @@ function getValidGoogleToken() {
   return null;
 }
 
-async function initializeNativeGoogleSignIn(clientId) {
+async function initializeNativeGoogleSignIn(clientId, scopes = [GOOGLE_CALENDAR_SCOPE]) {
   const googleSignIn = window.ADOSGoogleSignIn;
   if (!googleSignIn) throw new Error("Native Google sign-in isn’t available in this app build.");
 
-  if (!googleNativeAuthInitialization) {
+  const scopeList = [...scopes];
+  const scopeKey = scopeList.join(" ");
+  if (!googleNativeAuthInitialization || googleNativeAuthScopes !== scopeKey) {
+    googleNativeAuthScopes = scopeKey;
     googleNativeAuthInitialization = googleSignIn.initialize({
       clientId,
-      scopes: [GOOGLE_CALENDAR_SCOPE]
+      scopes: scopeList
     }).catch((error) => {
-      googleNativeAuthInitialization = null;
+      if (googleNativeAuthScopes === scopeKey) {
+        googleNativeAuthInitialization = null;
+        googleNativeAuthScopes = null;
+      }
       throw error;
     });
   }
   await googleNativeAuthInitialization;
   return { googleSignIn };
 }
+
+window.ADOSGoogleIdentity = Object.freeze({
+  async signIn() {
+    const clientId = getActiveGoogleClientId();
+    if (!clientId) throw new Error("Set up a Google OAuth client ID first.");
+    if (!isNativeApp()) throw new Error("Google web sign-in must use the Google button.");
+    const { googleSignIn } = await initializeNativeGoogleSignIn(clientId, []);
+    const response = await googleSignIn.signIn();
+    if (typeof response?.idToken !== "string" || !response.idToken) {
+      throw new Error("Google sign-in did not provide an ID token.");
+    }
+    return response.idToken;
+  }
+});
 
 async function requestGoogleAccessToken(prompt) {
   const clientId = getActiveGoogleClientId();
@@ -1683,9 +1816,15 @@ document.addEventListener("change", (event) => {
   const target = event.target;
   if (!(target instanceof HTMLInputElement) || target.dataset.action !== "toggle") return;
   const task = tasks.find((item) => item.id === target.dataset.id);
-  if (!task) return;
+  if (!task) {
+    const archived = archivedTasks.find((item) => item.id === target.dataset.id);
+    if (archived && !target.checked) void changeArchivedTask("restore", archived, target);
+    return;
+  }
   refreshDay();
   task.completed = target.checked;
+  if (target.checked) task.completedAt = Date.now();
+  else delete task.completedAt;
   saveTasks({ completedTask: target.checked ? task.id : undefined });
   render();
   scheduleGoogleSync();
@@ -1697,11 +1836,19 @@ document.addEventListener("click", (event) => {
   const deleteButton = target.closest('[data-action="delete"]');
   if (!(deleteButton instanceof HTMLButtonElement)) return;
   const task = tasks.find((item) => item.id === deleteButton.dataset.id);
+  if (!task) {
+    const archived = archivedTasks.find((item) => item.id === deleteButton.dataset.id);
+    if (archived) void changeArchivedTask("delete", archived, deleteButton);
+    return;
+  }
   tasks = tasks.filter((task) => task.id !== deleteButton.dataset.id);
   saveTasks({ deletedTask: task });
   render();
   scheduleGoogleSync();
 });
+
+document.querySelector("#completed-show-more").addEventListener("click", () => void showMoreCompleted());
+window.addEventListener("ados:sync-auth-changed", () => render());
 
 function initialize() {
   updateTodayLabels();

@@ -54,6 +54,12 @@ On branch `review/loops-and-spec`:
   a dated local time again. Matching compares the wall-clock date and time in the event's own zone,
   and an update keeps that zone unless the task's date or time changed. The two fixed repros (time
   zones, sync window) are now regression tests in `scripts/google-calendar.test.cjs`.
+- **L7 done.** Device acknowledgements bound conflict receipts; tombstones expire after 90 days once
+  active devices have synced since deletion, and devices inactive for 90 days are retired. Devices
+  that return after retirement rebase local tasks rather than losing local edits. Completed tasks
+  older than 180 days are stored as individual archive records and paged into Already done; legacy
+  tasks without `completedAt` use `createdAt`. Archived tasks can be reopened or deleted. Backend
+  retention/archive tests and client reset/archive tests cover these paths.
 
 ## Phase 0 · Repo hygiene
 
@@ -147,13 +153,16 @@ The task document keeps every live task, every deleted id (`deleted`) and every 
 forever, inside a 950 KB limit: about 3,700 tasks at ~254 bytes each, or roughly a year at 10 tasks a
 day, before sync fails with 413. Every client `GET` and 60-second poll downloads the whole thing.
 
-- Tombstones: store `{ id, at }`; prune entries older than 90 days once every device sequence in
-  `sequences` has passed them. Devices unseen for 90 days are dropped from `sequences`.
-- Conflict receipts: drop receipts whose sequence is ≤ the device's acknowledged sequence.
-- Completed-task archive: tasks completed more than 180 days ago move to a separate `tasks-archive`
-  document, fetched only when "Already done" is expanded past its first page.
-- **Done when:** `task-sync.test.js` shows the document size stays flat across 10,000 create/delete
-  cycles.
+- Tombstones store `{ id, at }`; prune entries older than 90 days after every active device has
+  synchronized since deletion. Devices unseen for 90 days are retired, and returning devices rebase
+  local tasks against server state.
+- Conflict receipts are pruned through each device's acknowledged sequence.
+- Completed tasks older than 180 days move into individual archive records and are loaded in pages
+  only after the active "Already done" tasks. For legacy completed tasks without `completedAt`,
+  eligibility uses `createdAt`. Users can reopen archived tasks or delete them permanently.
+- Archive/state changes use Cosmos transactional batches. **Done when:** `task-sync.test.js` keeps
+  the state document bounded across 10,000 create/delete cycles and covers archive paging, restore,
+  deletion, acknowledgement, and stale-device reset.
 
 ### L8 · Overdue reminders (decision needed)
 

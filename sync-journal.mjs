@@ -1,5 +1,5 @@
 const REQUIRED = ["title", "date", "time", "category", "completed", "createdAt"];
-const OPTIONAL = ["externalUid", "googleEventId", "googleAccountEmail"];
+const OPTIONAL = ["completedAt", "externalUid", "googleEventId", "googleAccountEmail"];
 const FIELDS = [...REQUIRED, ...OPTIONAL];
 
 export class TaskConflictError extends Error {

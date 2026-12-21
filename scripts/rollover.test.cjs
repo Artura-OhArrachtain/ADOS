@@ -64,7 +64,7 @@ function createApp(initialTasks, initialTime = "2026-12-04T10:00:00", shared = n
     setInterval(handler) { this.interval = handler; }
   };
   const context = vm.createContext({
-    window, document, navigator: shared ? { locks: shared.locks } : {}, console, Date: Clock, Event, structuredClone,
+    window, document, navigator: shared ? { locks: shared.locks } : {}, console, Date: Clock, Event, URL, structuredClone,
     crypto: { randomUUID },
     HTMLElement: Element, HTMLInputElement: Input, HTMLButtonElement: Button,
     localStorage: {
@@ -240,6 +240,51 @@ test("concurrent tabs merge independent edits without losing new tasks", async (
   vm.runInContext('tasks[0].time = "11:00"; tasks.push({id:"b", title:"b", date:"", time:"", category:"Personal", completed:false, createdAt:2}); saveTasks()', second.context);
   await Promise.all([first.window.ADOSAccountStore.flush(), second.window.ADOSAccountStore.flush()]);
   assert.deepEqual(first.tasks(), [task("a", "2026-12-04", true, "11:00"), { ...task("b", ""), createdAt: 2 }]);
+});
+
+test("deleting an unchanged task ignores object property order", () => {
+  const app = createApp([]);
+  const original = task("a", "2026-12-04");
+  const reordered = Object.fromEntries(Object.entries(original).reverse());
+  const result = app.context.mergeTaskChanges([original], [], [reordered]);
+  assert.equal(result.tasks.length, 0);
+  assert.equal(result.conflicts, 0);
+});
+
+test("completed tasks page locally before loading and reopening archived tasks", async () => {
+  const account = "account-1";
+  const completed = Array.from({ length: 51 }, (_, index) =>
+    ({ ...task(`done-${index}`, "2026-12-04", true), completedAt: index + 1 })
+  );
+  const archived = { ...task("archived-task", "2025-01-01", true), completedAt: 1 };
+  const app = createApp(completed);
+  vm.runInContext(`activeAccountId = "${account}"`, app.context);
+  app.context.window.ADOSAzureSync = { accountId: () => account, accessToken: async () => "token" };
+  app.context.render();
+  const list = app.document.querySelector("#completed-task-list");
+  assert.equal((list.innerHTML.match(/<article /g) || []).length, 50);
+
+  const requests = [];
+  app.context.fetch = async (url, options) => {
+    requests.push({ url, options });
+    return {
+      ok: true, status: 200,
+      json: async () => options.method === "GET"
+        ? { tasks: [archived], continuationToken: null }
+        : { taskId: archived.id }
+    };
+  };
+  await app.context.showMoreCompleted();
+  assert.equal(requests.length, 0);
+  await app.context.showMoreCompleted();
+  assert.equal(requests[0].options.method, "GET");
+  assert.match(list.innerHTML, /archived-task/);
+
+  await app.context.changeArchivedTask("restore", archived, app.document.querySelector("#completed-show-more"));
+  assert.equal(requests.length, 2);
+  assert.deepEqual(requests.map(({ options }) => options?.method), ["GET", "POST"]);
+  assert.deepEqual(JSON.parse(requests[1].options.body), { action: "restore", id: "archived-task" });
+  assert.doesNotMatch(list.innerHTML, /archived-task/);
 });
 
 test("concurrent conflicting edits preserve the other tab's task and a local copy", async () => {

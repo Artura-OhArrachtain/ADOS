@@ -2,9 +2,6 @@ import * as pdfjs from "pdfjs-dist";
 import mammoth from "mammoth";
 import { createWorker } from "tesseract.js";
 
-const PAL_API_URL = "http://localhost:8000/v1/chat/completions";
-const PAL_API_KEY = "sk-my-secret-key";
-
 // Existing API URL for ADOS backend services
 const apiUrl = "https://adosapikwm7bygfcajwe.azurewebsites.net/api/assistant";
 const status = document.querySelector("#assistant-status");
@@ -94,45 +91,6 @@ function localAI(action, data) {
       reject(error);
     }
   });
-}
-
-// Send to Pal API with X-App-ID: ados for isolated history
-async function sendToPal(sessionId, userPrompt, onChunk) {
-  const res = await fetch(PAL_API_URL, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "Authorization": `Bearer ${PAL_API_KEY}`,
-      "X-App-ID": "ados"
-    },
-    body: JSON.stringify({
-      session_id: sessionId,
-      prompt: userPrompt,
-      max_tokens: 300
-    })
-  });
-
-  if (!res.ok) throw new Error(`Pal API error: ${res.status}`);
-
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-
-    const lines = decoder.decode(value, { stream: true }).split("\n");
-    for (const line of lines) {
-      if (!line.startsWith("data: ")) continue;
-      const data = line.slice(6).trim();
-      if (data === "[DONE]") return;
-
-      const parsed = JSON.parse(data);
-      // Supports both Pal's {"content": ...} and OpenAI's {"choices": [{"delta": {"content": ...}}]}
-      const token = parsed.content ?? parsed.choices?.[0]?.delta?.content;
-      if (token) onChunk(token);
-    }
-  }
 }
 
 async function request(operation, expectedAccount = window.ADOSAzureSync?.accountId()) {
@@ -534,53 +492,32 @@ function searchExcerpts(question) {
   return found.sort((a, b) => b.score - a.score || a.rank - b.rank).slice(0, 4);
 }
 
-async function historyRequest(operation, expectedAccount = window.ADOSAzureSync?.accountId(), usePalApi = false) {
+async function historyRequest(operation, expectedAccount = window.ADOSAzureSync?.accountId()) {
   const revision = accountRevision;
   const execute = async () => {
     const account = window.ADOSAzureSync?.accountId();
     if (!account) throw new Error("Sign in to task sync to use Pal history.");
     if (account !== expectedAccount || accountRevision !== revision) throw new Error("The signed-in account changed.");
 
-    let url;
-    let headers = {};
-
-    if (usePalApi) {
-      // Use Pal API for isolated history - ADOS chats stay separate from pal-web sessions
-      const sessionId = operation?.session_id || "ados-current";
-      url = `http://localhost:8000/v1/history/${sessionId}`;
-      headers = {
-        "Content-Type": "application/json",
-        "Authorization": `Bearer ${PAL_API_KEY}`,
-        "X-App-ID": "ados"
-      };
-    } else {
-      // Use existing Azure backend for ADOS notebook/pal-notes history
-      const token = await window.ADOSAzureSync.accessToken();
-      if (account !== expectedAccount || accountRevision !== revision) throw new Error("The signed-in account changed.");
-      url = `${apiUrl}/history`;
-      headers = operation ? { Authorization: `Bearer ${token}`, "Content-Type": "application/json" } : { Authorization: `Bearer ${token}` };
+    const token = await window.ADOSAzureSync.accessToken();
+    if (window.ADOSAzureSync.accountId() !== account ||
+        account !== expectedAccount || accountRevision !== revision) {
+      throw new Error("The signed-in account changed.");
     }
-
+    const url = `${apiUrl}/history`;
     const response = await fetch(url, {
       method: operation ? "POST" : "GET",
-      headers,
+      headers: operation
+        ? { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }
+        : { Authorization: `Bearer ${token}` },
       body: operation ? JSON.stringify(operation) : undefined,
       cache: "no-store"
     });
-
-    if (usePalApi) {
-      // Pal API returns history directly, not wrapped in {error: ...}
-      if (!response.ok) throw new Error(`Pal history API error: ${response.status}`);
-      const body = await response.json().catch(() => ({}));
-      if (!Array.isArray(body)) throw new Error("Pal history returned an invalid response.");
-      history = body;
-    } else {
-      const body = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(body.error || `History storage failed (HTTP ${response.status}).`);
-      if (window.ADOSAzureSync.accountId() !== account || accountRevision !== revision) throw new Error("The signed-in account changed.");
-      if (!Array.isArray(body.history)) throw new Error("History storage returned an invalid response.");
-      history = body.history;
-    }
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(body.error || `History storage failed (HTTP ${response.status}).`);
+    if (window.ADOSAzureSync.accountId() !== account || accountRevision !== revision) throw new Error("The signed-in account changed.");
+    if (!Array.isArray(body.history)) throw new Error("History storage returned an invalid response.");
+    history = body.history;
 
     renderHistory();
   };
@@ -589,9 +526,9 @@ async function historyRequest(operation, expectedAccount = window.ADOSAzureSync?
   return result;
 }
 
-async function addHistory(record, account, usePalApi = false) {
+async function addHistory(record, account) {
   try {
-    await historyRequest({ action: "add", id: crypto.randomUUID(), ...record }, account, usePalApi);
+    await historyRequest({ action: "add", id: crypto.randomUUID(), ...record }, account);
   } catch (error) {
     console.error("Could not add to Pal history.", error);
     setStatus(`The answer is ready, but it was not added to history: ${error.message}`);
@@ -637,7 +574,7 @@ function renderHistory(message) {
     remove.textContent = "Delete";
     remove.addEventListener("click", async () => {
       try {
-        await historyRequest({ action: "delete", id: record.id }, undefined, true);
+        await historyRequest({ action: "delete", id: record.id });
         setStatus("Removed from Pal history.");
       } catch (error) {
         console.error("Could not delete history.", error);
@@ -653,7 +590,7 @@ document.querySelector("#pal-clear-history").addEventListener("click", async () 
   if (!history.length) { setStatus("Pal history is already empty."); return; }
   if (!confirm("Clear Pal history on all devices? Notebook entries are kept.")) return;
   try {
-    await historyRequest({ action: "clear" }, undefined, true);
+    await historyRequest({ action: "clear" });
     setStatus("Pal history cleared.");
   } catch (error) {
     console.error("Could not clear history.", error);
@@ -785,29 +722,18 @@ async function askPal(followUp) {
     }
     if (!excerpts.length) throw new Error("No matching notes or materials found. Try different words.");
     setStatus("Preparing a local answer; the first model download may be large…");
-    // Build context from excerpts to prepend to the prompt
-    let context = "";
-    if (excerpts.length > 0) {
-      context = "Context from your notes and materials:\n";
-      excerpts.forEach((excerpt, i) => {
-        context += `${i + 1}. ${excerpt.title}: ${excerpt.text}\n`;
-      });
-      context += "\n";
-    }
-    const fullPrompt = context + question;
-    let fullAnswer = "";
-    const tokens = [];
-    await sendToPal(account, fullPrompt, (token) => {
-      tokens.push(token);
+    const result = await localAI("answer", {
+      question,
+      excerpts: excerpts.map((excerpt) => excerpt.text)
     });
-    fullAnswer = tokens.join("");
-
-    if (!fullAnswer) throw new Error("Pal returned no answer.");
+    const fullAnswer = result.answer;
+    const answerIndex = result.index;
+    if (typeof fullAnswer !== "string" || !fullAnswer.trim() ||
+        !Number.isSafeInteger(answerIndex) || answerIndex < 0 || answerIndex >= excerpts.length) {
+      throw new Error("The local helper returned an invalid answer.");
+    }
 
     if (window.ADOSAzureSync.accountId() !== account || accountRevision !== revision) throw new Error("The signed-in account changed.");
-    if (typeof fullAnswer !== "string") throw new Error("Pal returned an invalid answer.");
-
-    const answerIndex = 0; // Since we're using context from excerpts, use the first/excerpt index
 
     // Split answer into sections by double newline delimiter
     const sections = fullAnswer.split(/\n\n+/).filter((s) => s.trim().length > 0);
@@ -872,7 +798,7 @@ async function askPal(followUp) {
     };
     lastSource = { account, title: source.title, text: source.text };
     setStatus("Answer generated on this device. Check the source excerpts.");
-    await addHistory({ kind: "private", question, answer: fullAnswer, sources: privateAnswer.sources }, account, true);
+    await addHistory({ kind: "private", question, answer: fullAnswer, sources: privateAnswer.sources }, account);
   } catch (error) {
     console.error("Could not answer question.", error);
     setStatus(error.message);
@@ -931,7 +857,7 @@ document.querySelector("#assistant-public-search").addEventListener("click", asy
         .slice(0, 10).map((source) => ({ title: source.title.slice(0, 200), url: source.url }))
     };
     setStatus("Public search complete. Check the linked sources.");
-    await addHistory({ kind: "public", question: query, answer: result.answer, sources: publicSearchAnswer.sources }, account, true);
+    await addHistory({ kind: "public", question: query, answer: result.answer, sources: publicSearchAnswer.sources }, account);
   } catch (error) {
     console.error("Could not search the public web.", error);
     setStatus(error.message);
@@ -1071,7 +997,7 @@ async function refreshAccount() {
   }
   // History is optional: if it cannot load, notes and notebooks still work.
   try {
-    await historyRequest(undefined, account, true);
+    await historyRequest(undefined, account);
   } catch (error) {
     console.error("Could not load Pal history.", error);
     if (window.ADOSAzureSync?.accountId() === account) renderHistory(`History is unavailable: ${error.message}`);
