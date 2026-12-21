@@ -9,6 +9,7 @@ const { createWebPushStore } = require("./web-push-store");
 const { createAssistantStore } = require("./assistant-store");
 const { publicSearch } = require("./public-search");
 const { verifyAccessToken } = require("./auth");
+const { verifyGoogleIdToken, googleAuthMiddleware } = require("./google-auth");
 const webPush = require("web-push");
 
 let store;
@@ -264,6 +265,53 @@ app.http("reminders", {
   methods: ["GET", "POST"],
   authLevel: "anonymous",
   handler: remindersHandler
+});
+
+// Google Sign-in endpoint using Google Identity Services (GIS)
+// Expects JSON body: { idToken: "credential from GIS" }
+// Returns user claims scoped for ADOS notebooks/pal sessions
+app.http("googleSignIn", {
+  route: "google-signin",
+  methods: ["POST"],
+  authLevel: "anonymous",
+  async handler(request, context) {
+    try {
+      const text = await request.text();
+      let body;
+      try {
+        body = JSON.parse(text);
+      } catch (error) {
+        return { status: 400, jsonBody: { error: "Invalid JSON body" } };
+      }
+
+      const { idToken } = body;
+
+      if (!idToken) {
+        return { status: 400, jsonBody: { error: "Missing idToken" } };
+      }
+
+      const userClaims = await verifyGoogleIdToken(idToken);
+
+      // Scope Pal's session_id to the logged-in Google user
+      // Format: ados-{userId}-default
+      const palSessionId = `ados-${userClaims.userId}-default`;
+
+      // Return user info and session ID for client-side use
+      return {
+        jsonBody: {
+          userId: userClaims.userId,
+          email: userClaims.email,
+          name: userClaims.name,
+          palSessionId,
+          // Additional user info for scoping ADOS notebooks
+          scope: `ados-${userClaims.userId}-default`
+        }
+      };
+    } catch (error) {
+      context.error("Google sign-in failed.", error);
+      return { status: 401, jsonBody: { error: error.message || "Google sign-in failed" } };
+    }
+  }
 });
 
 app.timer("sendReminders", {
