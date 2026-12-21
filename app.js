@@ -619,7 +619,7 @@ function resetCompletedArchive(accountId = window.ADOSAzureSync?.accountId() || 
 async function archiveRequest(body, continuationToken = "") {
   const accountId = window.ADOSAzureSync?.accountId();
   if (!accountId || accountId !== activeAccountId) {
-    throw new Error("Sign in to task sync to manage archived tasks.");
+    throw new Error("Sign in with Google to manage archived tasks.");
   }
   const token = await window.ADOSAzureSync.accessToken();
   if (window.ADOSAzureSync.accountId() !== accountId || activeAccountId !== accountId) {
@@ -895,7 +895,7 @@ function updateGoogleConnectionUI() {
   const savedView = googleAccountEmail && googleEventsSyncedAt
     ? ` The saved calendar view from ${new Date(googleEventsSyncedAt).toLocaleString()} remains available on this device.`
     : "";
-  googleConnectButton.textContent = googleAccountEmail ? "Reconnect Google" : "Connect Google";
+  googleConnectButton.textContent = googleAccountEmail ? "Reconnect calendar" : "Connect Google Calendar";
   googleSyncButton.disabled = !googleAccountEmail;
   googleDisconnectButton.hidden = !googleAccountEmail;
 
@@ -1629,7 +1629,7 @@ calendarExportButton.addEventListener("click", createCalendarFile);
 function currentBackupAccount() {
   const account = window.ADOSAzureSync?.accountId();
   if (!account || window.ADOSAccountStore.activeAccountId() !== account) {
-    throw new Error("Sign in to task sync before importing or exporting an ADOS backup.");
+    throw new Error("Sign in with Google before importing or exporting an ADOS backup.");
   }
   return account;
 }

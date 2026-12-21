@@ -1,17 +1,9 @@
 import { Capacitor } from "@capacitor/core";
-import { GenericOAuth2 } from "@capacitor-community/generic-oauth2";
-import { InteractionRequiredAuthError, PublicClientApplication } from "@azure/msal-browser";
 import { applyPending, captureChanges, mergeInitialTasks, recoverConflicts, TaskConflictError } from "./sync-journal.mjs";
 
-const CLIENT_ID = "807f88b2-6637-47b0-8c7b-0b5bfc19f617";
-const TENANT_ID = "8c8b6806-8fd0-4d14-9d1b-d75bd19db727";
-const AUTHORITY_HOST = "adoscustomers.ciamlogin.com";
-const AUTHORITY = `https://${AUTHORITY_HOST}/${TENANT_ID}`;
-const SCOPE = `api://${CLIENT_ID}/access_as_user`;
 const API_URL = "https://adosapikwm7bygfcajwe.azurewebsites.net/api/tasks";
 const GOOGLE_SIGN_IN_URL = API_URL.replace(/\/tasks$/, "/google-signin");
 const nativeApp = Capacitor.isNativePlatform();
-const signInButton = document.querySelector("#sync-sign-in");
 const googleNativeSignInButton = document.querySelector("#sync-google-native");
 const googleIdentityButton = document.querySelector("#google-signin-button");
 const signOutButton = document.querySelector("#sync-sign-out");
@@ -19,14 +11,9 @@ const syncButton = document.querySelector("#sync-now");
 const recoverButton = document.querySelector("#sync-recover");
 const statusElement = document.querySelector("#sync-status");
 const store = window.ADOSAccountStore;
-let msal;
-let webAccount;
-let nativeToken = "";
-let nativeTokenExpires = 0;
 let googleToken = "";
 let googleTokenExpires = 0;
 let googleSignInPending = false;
-let authProvider = "entra";
 let accountId = "";
 let generation = 0;
 let syncTimer;
@@ -45,7 +32,6 @@ function setStatus(message) {
 }
 
 function showSignedIn(signedIn) {
-  signInButton.hidden = signedIn;
   if (nativeApp) {
     googleNativeSignInButton.hidden = signedIn || !getGoogleClientId();
   } else {
@@ -65,26 +51,10 @@ function getGoogleClientId() {
 }
 
 async function accessToken() {
-  if (authProvider === "google") {
-    if (!googleToken || Date.now() >= googleTokenExpires - 30_000) {
-      throw new ReauthenticationRequired("Your Google session expired. Sign in again to sync.");
-    }
-    return googleToken;
+  if (!googleToken || Date.now() >= googleTokenExpires - 30_000) {
+    throw new ReauthenticationRequired("Your Google session expired. Sign in again to sync.");
   }
-  if (nativeApp) {
-    if (!nativeToken || Date.now() >= nativeTokenExpires) throw new ReauthenticationRequired("Your session expired. Sign in again to sync.");
-    return nativeToken;
-  }
-  try {
-    const result = await msal.acquireTokenSilent({ account: webAccount, scopes: [SCOPE] });
-    return result.accessToken;
-  } catch (error) {
-    if (error instanceof InteractionRequiredAuthError) throw new ReauthenticationRequired("Your session needs attention. Sign in again to sync.");
-    if (error?.errorCode === "network_error" || error?.errorCode === "no_network_connectivity") {
-      throw new RetryableSyncError("The task sync sign-in server could not be reached.", { cause: error });
-    }
-    throw error;
-  }
+  return googleToken;
 }
 
 async function apiRequest(token, body) {
@@ -231,8 +201,7 @@ async function synchronize(recover = false) {
 }
 
 function canReconnect() {
-  if (authProvider === "google") return !!googleToken && Date.now() < googleTokenExpires - 30_000;
-  return nativeApp ? !!nativeToken : !!webAccount;
+  return !!googleToken && Date.now() < googleTokenExpires - 30_000;
 }
 
 function syncFailed(error, expectedAccount, expectedGeneration) {
@@ -241,11 +210,8 @@ function syncFailed(error, expectedAccount, expectedGeneration) {
   if (error instanceof ReauthenticationRequired) {
     accountId = "";
     generation += 1;
-    nativeToken = "";
     googleToken = "";
     googleTokenExpires = 0;
-    authProvider = "entra";
-    webAccount = null;
     showSignedIn(false);
   }
   const retryable = error instanceof RetryableSyncError;
@@ -302,9 +268,7 @@ async function connect(expectedGoogleAccount = "") {
   if (generation !== expectedGeneration) return;
   const validGoogleAccount = typeof remote.accountId === "string" &&
     /^google-[A-Za-z0-9_-]{1,128}$/.test(remote.accountId);
-  const validEntraAccount = typeof remote.accountId === "string" &&
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(remote.accountId);
-  if (authProvider === "google" ? !validGoogleAccount : !validEntraAccount) {
+  if (!validGoogleAccount) {
     throw new Error("Task sync returned an invalid account identifier.");
   }
   if (expectedGoogleAccount && remote.accountId !== expectedGoogleAccount) {
@@ -339,43 +303,6 @@ async function connect(expectedGoogleAccount = "") {
   showSignedIn(true);
   window.dispatchEvent(new Event("ados:sync-auth-changed"));
   scheduleSync(0);
-}
-
-async function signIn() {
-  signInButton.disabled = true;
-  setStatus("Signing in…");
-  try {
-    if (nativeApp) {
-      const result = await GenericOAuth2.authenticate({
-        appId: CLIENT_ID,
-        authorizationBaseUrl: `${AUTHORITY}/oauth2/v2.0/authorize`,
-        accessTokenEndpoint: `${AUTHORITY}/oauth2/v2.0/token`,
-        responseType: "code",
-        redirectUrl: "com.ados.organizer://oauth/callback",
-        scope: `openid profile ${SCOPE}`,
-        pkceEnabled: true
-      });
-      if (typeof result.access_token !== "string" || !Number.isFinite(result.access_token_response?.expires_at)) {
-        throw new Error("Azure did not return a usable access token.");
-      }
-      nativeToken = result.access_token;
-      nativeTokenExpires = result.access_token_response.expires_at - 60_000;
-      authProvider = "entra";
-      await connect();
-    } else {
-      authProvider = "entra";
-      await msal.loginRedirect({ scopes: [SCOPE], prompt: "select_account" });
-    }
-  } catch (error) {
-    console.error("Azure sign-in failed.", error);
-    setStatus(`${error.message || "Azure sign-in failed."}${error instanceof RetryableSyncError && canReconnect() ? " Retrying automatically." : ""}`);
-    if (error instanceof RetryableSyncError) {
-      nextAttemptAt = Date.now() + retryDelay;
-      scheduleSync(retryDelay);
-    }
-  } finally {
-    signInButton.disabled = false;
-  }
 }
 
 function googleTokenExpiry(idToken) {
@@ -423,10 +350,6 @@ async function signInWithGoogleToken(idToken) {
 
     googleToken = idToken;
     googleTokenExpires = expiresAt;
-    authProvider = "google";
-    nativeToken = "";
-    nativeTokenExpires = 0;
-    webAccount = null;
     await connect(payload.accountId);
   } finally {
     googleSignInPending = false;
@@ -458,9 +381,7 @@ function configureGoogleSignIn() {
     }
     googleIdentity.initialize({
       client_id: clientId,
-      callback: (credential) => {
-        void signInWithGoogleToken(credential.credential).catch(handleGoogleSignInError);
-      }
+      callback: (credential) => signInWithGoogleToken(credential.credential).catch(handleGoogleSignInError)
     });
     googleIdentityButton.hidden = false;
     googleIdentity.renderButton(googleIdentityButton, {
@@ -475,12 +396,12 @@ function configureGoogleSignIn() {
   else {
     const script = document.querySelector("#google-identity-services");
     if (!script) {
-      setStatus("Google sign-in could not load. Use email sign-in or try again later.");
+      setStatus("Google sign-in could not load. Check your connection and try again.");
       return;
     }
     script.addEventListener("load", renderButton, { once: true });
     script.addEventListener("error", () => {
-      setStatus("Google sign-in could not load. Use email sign-in or try again later.");
+      setStatus("Google sign-in could not load. Check your connection and try again.");
     }, { once: true });
   }
 }
@@ -495,65 +416,24 @@ async function signOut() {
   }
   generation += 1;
   accountId = "";
-  nativeToken = "";
-  nativeTokenExpires = 0;
   googleToken = "";
   googleTokenExpires = 0;
-  authProvider = "entra";
-  const signedOutAccount = webAccount;
-  webAccount = null;
   conflict = false;
   syncSucceeded();
   recoverButton.hidden = true;
   clearTimeout(syncTimer);
   showSignedIn(false);
   window.dispatchEvent(new Event("ados:sync-auth-changed"));
-  try {
-    if (!nativeApp && signedOutAccount) await msal.clearCache({ account: signedOutAccount });
-    setStatus("Signed out on this device. Your tasks remain here.");
-  } catch (error) {
-    console.error("Could not clear the Azure sign-in.", error);
-    setStatus(`Could not clear the sign-in: ${error.message}`);
-  }
+  setStatus("Signed out on this device. Your tasks remain here.");
 }
 
-async function initialize() {
-  try {
-    if (nativeApp) {
-      showSignedIn(false);
-      setStatus("Sign in to sync tasks. Your tasks remain on this device.");
-      return;
-    }
-    msal = new PublicClientApplication({
-      auth: {
-        clientId: CLIENT_ID,
-        authority: AUTHORITY,
-        knownAuthorities: [AUTHORITY_HOST],
-        redirectUri: `${window.location.origin}/`,
-        navigateToLoginRequestUrl: false
-      },
-      cache: { cacheLocation: "localStorage" }
-    });
-    await msal.initialize();
-    const result = await msal.handleRedirectPromise();
-    webAccount = result?.account || msal.getAllAccounts()[0] || null;
-    if (webAccount) await connect();
-    else {
-      showSignedIn(false);
-      setStatus("Sign in to sync tasks. Your tasks remain on this device.");
-    }
-  } catch (error) {
-    console.error("Could not restore Azure task sync.", error);
-    showSignedIn(false);
-    setStatus(`${error.message || "Could not restore Azure task sync."}${error instanceof RetryableSyncError && canReconnect() ? " Retrying automatically." : ""}`);
-    if (error instanceof RetryableSyncError) {
-      nextAttemptAt = Date.now() + retryDelay;
-      scheduleSync(retryDelay);
-    }
-  }
+function initialize() {
+  showSignedIn(false);
+  setStatus(getGoogleClientId()
+    ? "Sign in with Google to sync tasks. Your tasks remain on this device."
+    : "Google sign-in is not configured. Your tasks remain on this device.");
 }
 
-signInButton.addEventListener("click", () => void signIn());
 googleNativeSignInButton.addEventListener("click", async () => {
   googleNativeSignInButton.disabled = true;
   setStatus("Opening Google sign-in…");
@@ -585,5 +465,5 @@ window.ADOSAzureSync = Object.freeze({
   accountId: () => accountId,
   accessToken
 });
+initialize();
 configureGoogleSignIn();
-void initialize();

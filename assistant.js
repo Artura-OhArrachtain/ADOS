@@ -97,7 +97,7 @@ async function request(operation, expectedAccount = window.ADOSAzureSync?.accoun
   const revision = accountRevision;
   const execute = async () => {
     const account = window.ADOSAzureSync?.accountId();
-    if (!account) throw new Error("Sign in to task sync before using the helper.");
+    if (!account) throw new Error("Sign in with Google before using the helper.");
     if (account !== expectedAccount || accountRevision !== revision) throw new Error("The signed-in account changed. Nothing was saved.");
     const token = await window.ADOSAzureSync.accessToken();
     if (window.ADOSAzureSync.accountId() !== account || accountRevision !== revision) throw new Error("The signed-in account changed.");
@@ -159,7 +159,7 @@ async function notebookRequest(operation, expectedAccount = window.ADOSAzureSync
   const revision = accountRevision;
   const execute = async () => {
     const account = window.ADOSAzureSync?.accountId();
-    if (!account) throw new Error("Sign in to task sync to use Pal's Notes.");
+    if (!account) throw new Error("Sign in with Google to use Pal's Notes.");
     if (account !== expectedAccount || accountRevision !== revision) throw new Error("The signed-in account changed.");
     const token = await window.ADOSAzureSync.accessToken();
     if (window.ADOSAzureSync.accountId() !== account || accountRevision !== revision) throw new Error("The signed-in account changed.");
@@ -496,7 +496,7 @@ async function historyRequest(operation, expectedAccount = window.ADOSAzureSync?
   const revision = accountRevision;
   const execute = async () => {
     const account = window.ADOSAzureSync?.accountId();
-    if (!account) throw new Error("Sign in to task sync to use Pal history.");
+    if (!account) throw new Error("Sign in with Google to use Pal history.");
     if (account !== expectedAccount || accountRevision !== revision) throw new Error("The signed-in account changed.");
 
     const token = await window.ADOSAzureSync.accessToken();
@@ -694,7 +694,7 @@ fileInput.addEventListener("change", async () => {
   if (!file) return;
   try {
     const account = window.ADOSAzureSync?.accountId();
-    if (!account) throw new Error("Sign in to task sync before uploading materials.");
+    if (!account) throw new Error("Sign in with Google before uploading materials.");
     setStatus("Extracting text on this device…");
     const text = await extract(file);
     await save("material", file.name, text, account);
@@ -708,7 +708,7 @@ fileInput.addEventListener("change", async () => {
 
 async function askPal(followUp) {
   try {
-    if (!window.ADOSAzureSync?.accountId()) throw new Error("Sign in to task sync before using the helper.");
+    if (!window.ADOSAzureSync?.accountId()) throw new Error("Sign in with Google before using the helper.");
     const question = questionInput.value.trim();
     if (!question) throw new Error("Enter a question first.");
     const account = window.ADOSAzureSync.accountId();
@@ -811,7 +811,7 @@ document.querySelector("#assistant-ask-follow-up").addEventListener("click", () 
 document.querySelector("#assistant-public-search").addEventListener("click", async () => {
   try {
     const account = window.ADOSAzureSync?.accountId();
-    if (!account) throw new Error("Sign in to task sync before searching.");
+    if (!account) throw new Error("Sign in with Google before searching.");
     const revision = accountRevision;
     const query = publicQuery.value.trim();
     if (!query) throw new Error("Enter a public question first.");
@@ -873,7 +873,7 @@ recordButton.addEventListener("click", async () => {
   recordingBusy = true;
   recordButton.disabled = true;
   try {
-    if (!window.ADOSAzureSync?.accountId()) throw new Error("Sign in to task sync before recording.");
+    if (!window.ADOSAzureSync?.accountId()) throw new Error("Sign in with Google before recording.");
     const account = window.ADOSAzureSync.accountId();
     const revision = accountRevision;
     const language = voiceLanguage.value;
@@ -983,7 +983,7 @@ async function refreshAccount() {
     renderHistory();
   }
   if (!account) {
-    setStatus("Sign in to task sync to use your helper.");
+    setStatus("Sign in with Google to use your helper.");
     return;
   }
   try {

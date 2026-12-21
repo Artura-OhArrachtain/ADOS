@@ -5,9 +5,7 @@ import { scheduleLocalReminders } from "./local-reminders.mjs";
 const API_URL = "https://adosapikwm7bygfcajwe.azurewebsites.net/api/reminders";
 const REGISTRATION_KEY = "ados.azure-reminders.v1";
 const nativeApp = Capacitor.isNativePlatform();
-const signIn = document.querySelector("#push-sign-in");
 const enable = document.querySelector("#push-enable");
-const signOut = document.querySelector("#push-sign-out");
 const status = document.querySelector("#push-connection-status");
 const copy = document.querySelector("#reminder-copy");
 let enabled = false;
@@ -124,7 +122,7 @@ async function enableReminders() {
         : "Reminders are scheduled on this device, but Android may delay them. Enable exact alarms in Android settings.");
       return;
     }
-    if (!session()?.accountId()) throw new Error("Sign in to task sync before enabling browser reminders.");
+    if (!session()?.accountId()) throw new Error("Sign in with Google in Settings before enabling browser reminders.");
     if (!window.isSecureContext || !navigator.locks || !("serviceWorker" in navigator) ||
         !("PushManager" in window) || !("Notification" in window)) {
       throw new Error("This browser does not support background reminders.");
@@ -197,8 +195,6 @@ window.ADOSBrowserReminders = Object.freeze({
 async function restore() {
   try {
     if (nativeApp) {
-      signIn.hidden = true;
-      signOut.hidden = true;
       enable.disabled = false;
       copy.textContent = "Reminders are scheduled on this Android device. Changes from another device appear after this app synchronizes.";
       if ((await LocalNotifications.checkPermissions()).display === "granted") {
@@ -211,21 +207,20 @@ async function restore() {
       } else setStatus("Enable reminders to schedule them on this device.");
       return;
     }
-    signIn.hidden = Boolean(session()?.accountId());
-    signOut.hidden = true;
     enable.disabled = !session()?.accountId();
     copy.textContent = "Browser background reminders are experimental and may not be delivered. Changes on another device update this schedule after this browser synchronizes.";
     const record = readRegistration();
     enabled = Boolean(record && record.accountId === session()?.accountId() && Notification.permission === "granted");
     if (enabled) await queueSync();
-    else setStatus(session()?.accountId() ? "Enable notifications for this browser." : "Sign in to task sync to enable reminders.");
+    else setStatus(session()?.accountId()
+      ? "Enable notifications for this browser."
+      : "Sign in with Google in Settings to enable reminders.");
   } catch (error) {
     console.error("Could not restore reminders.", error);
     setStatus(error.message || "Could not restore reminders.");
   }
 }
 
-signIn.addEventListener("click", () => document.querySelector("#sync-sign-in").click());
 enable.addEventListener("click", () => void enableReminders());
 window.addEventListener("ados:tasks-changed", () => void queueSync());
 window.addEventListener("ados:sync-auth-changed", () => void restore());

@@ -8,11 +8,12 @@ import taskState from "../azure-backend/src/task-state.js";
 const source = (await readFile(new URL("../azure-sync.js", import.meta.url), "utf8"))
   .replace(/^import .*;\n/gm, "");
 const accountId = "11111111-1111-4111-8111-111111111111";
+const googleAccountId = "google-test-account";
+const googleIdToken = `header.${Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 })).toString("base64url")}.signature`;
 const deviceId = "22222222-2222-4222-8222-222222222222";
 const task = { id: "a", title: "task", date: "", time: "", category: "Personal", completed: false, createdAt: 1 };
 
-function createClient({ response, oauthResult, initialRecord, timers = { setTimeout, clearTimeout }, native = true,
-  cachedWebAccount = null, fetchImpl } = {}) {
+function createClient({ response, initialRecord, timers = { setTimeout, clearTimeout }, native = true, fetchImpl } = {}) {
   const elements = new Map();
   const writes = [];
   let record = initialRecord || {
@@ -32,6 +33,11 @@ function createClient({ response, oauthResult, initialRecord, timers = { setTime
   const intervals = [];
   const windowListeners = {};
   const documentListeners = {};
+  const googleIdentity = {
+    callback: null,
+    initialize(options) { this.callback = options.callback; },
+    renderButton() {}
+  };
   const document = {
     querySelector(selector) {
       if (!elements.has(selector)) {
@@ -46,26 +52,24 @@ function createClient({ response, oauthResult, initialRecord, timers = { setTime
   };
   const context = vm.createContext({
     Capacitor: { isNativePlatform: () => native },
-    GenericOAuth2: { authenticate: async () => oauthResult },
-    InteractionRequiredAuthError: class extends Error {},
-    PublicClientApplication: class {
-      async initialize() {}
-      async handleRedirectPromise() { return null; }
-      getAllAccounts() { return cachedWebAccount ? [cachedWebAccount] : []; }
-      async acquireTokenSilent() { return { accessToken: "token" }; }
-    },
     applyPending, captureChanges, mergeInitialTasks, recoverConflicts, TaskConflictError,
-    document, window: { ADOSAccountStore: store, location: { origin: "https://example.test" },
+    document, window: {
+      ADOSAccountStore: store,
+      DAYLIGHT_GOOGLE_CLIENT_ID: "web-client-id",
+      DAYLIGHT_GOOGLE_ANDROID_CLIENT_ID: "android-web-client-id",
+      ADOSGoogleIdentity: { signIn: async () => googleIdToken },
+      google: { accounts: { id: googleIdentity } },
       addEventListener(type, handler) { windowListeners[type] = handler; }, dispatchEvent() {},
       setInterval(handler) { intervals.push(handler); } },
     navigator: { locks: { request: async (_name, callback) => callback() } },
     fetch: fetchImpl || (async () => ({ ok: true, json: async () => response })),
-    crypto: { randomUUID: () => deviceId },
+    crypto: { randomUUID: () => deviceId }, atob,
     structuredClone, TextEncoder, Date, Event, TypeError, console,
     setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout
   });
   vm.runInContext(source, context);
-  return { context, elements, writes, intervals, windowListeners, documentListeners, record: () => structuredClone(record) };
+  return { context, elements, writes, intervals, windowListeners, documentListeners, googleIdentity,
+    record: () => structuredClone(record) };
 }
 
 function fakeTimers() {
@@ -101,7 +105,7 @@ test("retries a lost acknowledgement without duplicating offline task edits", as
       accountId, tasks: server.tasks, sequence: server.sequences[deviceId], conflicts: server.conflicts
     }) };
   };
-  vm.runInContext(`accountId = "${accountId}"; nativeToken = "token"; nativeTokenExpires = Date.now() + 60000`, client.context);
+  vm.runInContext(`accountId = "${accountId}"; googleToken = "token"; googleTokenExpires = Date.now() + 60000`, client.context);
   await assert.rejects(vm.runInContext("synchronize()", client.context), /could not be reached/);
   assert.equal(client.record().journal.operations.length, 1);
   await vm.runInContext("synchronize()", client.context);
@@ -117,34 +121,35 @@ test("reconnects after a temporary offline startup and retries with backoff", as
   let calls = 0;
   client.context.fetch = async () => {
     if (++calls < 3) throw new TypeError("offline");
-    return { ok: true, status: 200, json: async () => ({ accountId, tasks: [task] }) };
+    return { ok: true, status: 200, json: async () => ({ accountId: googleAccountId, tasks: [task] }) };
   };
-  vm.runInContext('nativeToken = "token"; nativeTokenExpires = Date.now() + 60000; scheduleSync(0)', client.context);
+  vm.runInContext('googleToken = "token"; googleTokenExpires = Date.now() + 60000; scheduleSync(0)', client.context);
   await timers.runNext();
   assert.equal([...timers.pending.values()][0].delay, 5000);
   assert.match(client.elements.get("#sync-status").textContent, /Retrying automatically/);
   await timers.runNext();
   assert.equal([...timers.pending.values()][0].delay, 10000);
   await timers.runNext();
-  assert.equal(vm.runInContext("accountId", client.context), accountId);
+  assert.equal(vm.runInContext("accountId", client.context), googleAccountId);
   assert.equal(calls, 3);
 });
 
-test("restores a cached browser account after starting offline", async () => {
+test("Google task sync reconnects after starting offline", async () => {
   const timers = fakeTimers();
   let calls = 0;
   const client = createClient({
-    native: false, cachedWebAccount: { homeAccountId: "test" }, timers,
+    native: false, timers,
     fetchImpl: async () => {
       if (++calls === 1) throw new TypeError("offline");
-      return { ok: true, status: 200, json: async () => ({ accountId, tasks: [task] }) };
+      return { ok: true, status: 200, json: async () => ({ accountId: googleAccountId, tasks: [task] }) };
     }
   });
-  await new Promise(setImmediate);
+  vm.runInContext('googleToken = "token"; googleTokenExpires = Date.now() + 60000; scheduleSync(0)', client.context);
+  await timers.runNext();
   assert.equal(vm.runInContext("accountId", client.context), "");
   assert.equal([...timers.pending.values()][0].delay, 5000);
   await timers.runNext();
-  assert.equal(vm.runInContext("accountId", client.context), accountId);
+  assert.equal(vm.runInContext("accountId", client.context), googleAccountId);
   assert.equal(client.record().tasks[0].title, task.title);
 });
 
@@ -153,7 +158,7 @@ test("signing out during reconnect cannot reactivate the old account", async () 
   const client = createClient({ timers });
   let resolveFetch;
   client.context.fetch = () => new Promise((resolve) => { resolveFetch = resolve; });
-  vm.runInContext('nativeToken = "token"; nativeTokenExpires = Date.now() + 60000; scheduleSync(0)', client.context);
+  vm.runInContext('googleToken = "token"; googleTokenExpires = Date.now() + 60000; scheduleSync(0)', client.context);
   await timers.runNext();
   await vm.runInContext("signOut()", client.context);
   resolveFetch({ ok: true, status: 200, json: async () => ({ accountId, tasks: [task] }) });
@@ -170,40 +175,59 @@ test("temporary server failures are retried without parsing an error page", asyn
   await assert.rejects(vm.runInContext('apiRequest("token")', client.context), /response was interrupted/);
 });
 
-test("offline web token renewal is retryable while other auth errors remain visible", async () => {
-  const webClient = createClient({ native: false });
-  await new Promise(setImmediate);
-  vm.runInContext(`
-    msal = { acquireTokenSilent: async () => { throw { errorCode: "no_network_connectivity" }; } };
-    webAccount = {};
-  `, webClient.context);
-  await assert.rejects(vm.runInContext("accessToken()", webClient.context), /sign-in server could not be reached/);
-  vm.runInContext('msal.acquireTokenSilent = async () => { throw new Error("invalid configuration"); }', webClient.context);
-  await assert.rejects(vm.runInContext("accessToken()", webClient.context), /invalid configuration/);
+test("an expired Google token requires an explicit sign-in", async () => {
+  const client = createClient({ native: false });
+  vm.runInContext('googleToken = "expired"; googleTokenExpires = Date.now() - 1', client.context);
+  await assert.rejects(vm.runInContext("accessToken()", client.context), /Google session expired/);
+  assert.equal(vm.runInContext("canReconnect()", client.context), false);
 });
 
 test("unchanged sync results do not notify task listeners", async () => {
   const client = createClient({ response: { accountId, tasks: [task], sequence: 0, conflicts: [] } });
-  vm.runInContext(`accountId = "${accountId}"; nativeToken = "token"; nativeTokenExpires = Date.now() + 60000`, client.context);
+  vm.runInContext(`accountId = "${accountId}"; googleToken = "token"; googleTokenExpires = Date.now() + 60000`, client.context);
   await vm.runInContext("synchronize()", client.context);
   assert.deepEqual(client.writes, [false, false]);
 });
 
 test("remote changes update the visible tasks", async () => {
   const client = createClient({ response: { accountId, tasks: [{ ...task, completed: true }], sequence: 0, conflicts: [] } });
-  vm.runInContext(`accountId = "${accountId}"; nativeToken = "token"; nativeTokenExpires = Date.now() + 60000`, client.context);
+  vm.runInContext(`accountId = "${accountId}"; googleToken = "token"; googleTokenExpires = Date.now() + 60000`, client.context);
   await vm.runInContext("synchronize()", client.context);
   assert.deepEqual(client.writes, [false, true]);
 });
 
-test("Android sign-in reads AppAuth's nested absolute token expiration", async () => {
+test("Android task sign-in verifies a Google ID token before connecting", async () => {
   const client = createClient({
-    response: { accountId, tasks: [task] },
-    oauthResult: { access_token: "token", access_token_response: { expires_at: Date.now() + 600_000 } }
+    response: { accountId: googleAccountId, tasks: [task] }
   });
-  await vm.runInContext("signIn()", client.context);
-  assert.equal(vm.runInContext("accountId", client.context), accountId);
-  assert.equal(client.elements.get("#sync-sign-in").hidden, true);
+  const requests = [];
+  client.context.fetch = async (url, options) => {
+    requests.push({ url, options });
+    return { ok: true, status: 200, json: async () => ({ accountId: googleAccountId, tasks: [task] }) };
+  };
+  await client.elements.get("#sync-google-native").listeners.click();
+  assert.equal(vm.runInContext("accountId", client.context), googleAccountId);
+  assert.equal(client.elements.get("#sync-google-native").hidden, true);
+  assert.match(requests[0].url, /\/google-signin$/);
+  assert.deepEqual(JSON.parse(requests[0].options.body), { idToken: googleIdToken });
+  vm.runInContext("clearTimeout(syncTimer)", client.context);
+});
+
+test("browser task sign-in uses the Google Identity callback", async () => {
+  const client = createClient({
+    native: false,
+    response: { accountId: googleAccountId, tasks: [task] }
+  });
+  const requests = [];
+  client.context.fetch = async (url, options) => {
+    requests.push({ url, options });
+    return { ok: true, status: 200, json: async () => ({ accountId: googleAccountId, tasks: [task] }) };
+  };
+  await client.googleIdentity.callback({ credential: googleIdToken });
+  assert.equal(vm.runInContext("accountId", client.context), googleAccountId);
+  assert.equal(client.elements.get("#google-signin-button").hidden, true);
+  assert.match(requests[0].url, /\/google-signin$/);
+  assert.deepEqual(JSON.parse(requests[0].options.body), { idToken: googleIdToken });
   vm.runInContext("clearTimeout(syncTimer)", client.context);
 });
 
@@ -236,7 +260,7 @@ test("user recovery preserves a locally edited task rejected after a remote dele
       journal: { deviceId, sequence: 0, operations: [], snapshot: [task] }
     }
   });
-  vm.runInContext(`accountId = "${accountId}"; nativeToken = "token"; nativeTokenExpires = Date.now() + 60000`, client.context);
+  vm.runInContext(`accountId = "${accountId}"; googleToken = "token"; googleTokenExpires = Date.now() + 60000`, client.context);
   await assert.rejects(vm.runInContext("synchronize()", client.context), /Keep both versions/);
   assert.equal(client.elements.get("#sync-recover").hidden, false);
   await vm.runInContext("synchronize(true)", client.context);
@@ -259,7 +283,7 @@ test("user recovery keeps both versions of a conflicting same-field edit", async
       journal: { deviceId, sequence: 0, operations: [], snapshot: [task] }
     }
   });
-  vm.runInContext(`accountId = "${accountId}"; nativeToken = "token"; nativeTokenExpires = Date.now() + 60000`, client.context);
+  vm.runInContext(`accountId = "${accountId}"; googleToken = "token"; googleTokenExpires = Date.now() + 60000`, client.context);
   await assert.rejects(vm.runInContext("synchronize()", client.context), /Keep both versions/);
   await vm.runInContext("synchronize(true)", client.context);
   const recovered = client.record();
@@ -278,7 +302,7 @@ test("a device beyond retention rebases without discarding local task changes", 
       journal: { deviceId, sequence: 12, acknowledgedSequence: 12, operations: [], snapshot: [task] }
     }
   });
-  vm.runInContext(`accountId = "${accountId}"; nativeToken = "token"; nativeTokenExpires = Date.now() + 60000`, client.context);
+  vm.runInContext(`accountId = "${accountId}"; googleToken = "token"; googleTokenExpires = Date.now() + 60000`, client.context);
   await vm.runInContext("synchronize()", client.context);
   const rebased = client.record();
   assert.equal(rebased.tasks.length, 2);
@@ -303,7 +327,7 @@ test("a permanent connect failure is tried once, not on every timer tick or even
     calls += 1;
     return { ok: false, status: 403, json: async () => ({ error: "This account cannot synchronize tasks." }) };
   } });
-  vm.runInContext('nativeToken = "token"; nativeTokenExpires = Date.now() + 60000; scheduleSync(0)', client.context);
+  vm.runInContext('googleToken = "token"; googleTokenExpires = Date.now() + 60000; scheduleSync(0)', client.context);
   await timers.runNext();
   assert.equal(calls, 1);
   for (let tick = 0; tick < 10; tick += 1) await fireAutomaticTriggers(client, timers);
@@ -318,7 +342,7 @@ test("a backoff is not cut short by the minute timer, focus, coming online or ta
   const timers = fakeTimers();
   let calls = 0;
   const client = createClient({ timers, fetchImpl: async () => { calls += 1; throw new TypeError("offline"); } });
-  vm.runInContext('nativeToken = "token"; nativeTokenExpires = Date.now() + 60000; scheduleSync(0)', client.context);
+  vm.runInContext('googleToken = "token"; googleTokenExpires = Date.now() + 60000; scheduleSync(0)', client.context);
   await timers.runNext();
   client.intervals[0]();
   client.windowListeners.online();
@@ -349,7 +373,7 @@ test("a permanent rejection while syncing pauses, keeps the local change, and re
       }) };
     }
   });
-  vm.runInContext(`accountId = "${accountId}"; nativeToken = "token"; nativeTokenExpires = Date.now() + 60000; scheduleSync(0)`, client.context);
+  vm.runInContext(`accountId = "${accountId}"; googleToken = "token"; googleTokenExpires = Date.now() + 60000; scheduleSync(0)`, client.context);
   await timers.runNext();
   for (let tick = 0; tick < 10; tick += 1) await fireAutomaticTriggers(client, timers);
   assert.equal(calls, 1);
@@ -383,7 +407,7 @@ test("a task conflict shows Keep both versions without also pausing sync", async
     response: { accountId, tasks: [], sequence: 1, conflicts: ["a"] },
     initialRecord: { accountId, tasks: [{ ...task, completed: true }], journal: { deviceId, sequence: 0, operations: [], snapshot: [task] } }
   });
-  vm.runInContext(`accountId = "${accountId}"; nativeToken = "token"; nativeTokenExpires = Date.now() + 60000; scheduleSync(0)`, client.context);
+  vm.runInContext(`accountId = "${accountId}"; googleToken = "token"; googleTokenExpires = Date.now() + 60000; scheduleSync(0)`, client.context);
   await timers.runNext();
   assert.equal(client.elements.get("#sync-recover").hidden, false);
   assert.doesNotMatch(client.elements.get("#sync-status").textContent, /paused until you select Sync now/);

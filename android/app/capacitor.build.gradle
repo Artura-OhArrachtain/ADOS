@@ -10,7 +10,6 @@ android {
 apply from: "../capacitor-cordova-android-plugins/cordova.variables.gradle"
 dependencies {
     implementation project(':aparajita-capacitor-biometric-auth')
-    implementation project(':capacitor-community-generic-oauth2')
     implementation project(':capacitor-local-notifications')
     implementation project(':capawesome-capacitor-google-sign-in')
 

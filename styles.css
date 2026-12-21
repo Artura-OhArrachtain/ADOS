@@ -248,6 +248,7 @@ h1 { margin-bottom: 7px; font-size: clamp(29px, 4vw, 37px); font-weight: 700; }
 .google-connection-header { display: flex; align-items: center; justify-content: space-between; gap: 18px; }
 .google-connection-header h2 { margin: 0 0 7px; font-size: 15px; }
 .settings-card-title { margin: 0 0 12px; font-size: 15px; }
+.settings-service-divider { margin: 18px 0; border: 0; border-top: 1px solid var(--border); }
 .assistant-card { margin: 18px 0; }
 .analytics-card { margin-top: 30px; }
 .analytics-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin-top: 14px; }

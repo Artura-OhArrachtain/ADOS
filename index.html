@@ -140,7 +140,7 @@
             <h1>Pal</h1>
             <p class="subheading">Notes and documents are processed on this device and sync to your Azure account. AI models download separately and can be slow on phones. This feature is still in development.</p>
           </div>
-          <p id="assistant-status" class="google-connection-status" role="status" aria-live="polite">Sign in to task sync to use your helper.</p>
+          <p id="assistant-status" class="google-connection-status" role="status" aria-live="polite">Sign in with Google to use your helper.</p>
           <nav class="calendar-actions pal-section-nav" aria-label="Pal sections">
             <button class="calendar-action-button secondary" id="pal-show-helper" type="button" aria-pressed="true" aria-controls="pal-helper-panel">Pal</button>
             <button class="calendar-action-button secondary" id="pal-show-materials" type="button" aria-pressed="false" aria-controls="pal-materials-panel">Materials</button>
@@ -232,7 +232,7 @@
             <h1>Pal's Notes</h1>
             <p class="calendar-help">Create notebooks for notes and answers you choose to keep. They sync to your Azure account; your source materials remain separate. Ask Pal searches the notes here but not saved answers.</p>
           </div>
-          <p id="pal-notes-status" class="google-connection-status" role="status" aria-live="polite">Sign in to task sync to use Pal's Notes.</p>
+          <p id="pal-notes-status" class="google-connection-status" role="status" aria-live="polite">Sign in with Google to use Pal's Notes.</p>
           <section class="google-connection-card assistant-card" aria-label="Notebooks">
             <h2 class="settings-card-title">Notebooks</h2>
             <label for="pal-notebook-name">Notebook name</label>
@@ -269,7 +269,24 @@
             <h1>Settings</h1>
             <p class="subheading">Manage your accounts, reminders, and preferences.</p>
           </div>
-          <section class="google-connection-card" aria-label="Google Calendar connection">
+          <section class="google-connection-card" aria-label="Google account and services">
+            <div class="google-connection-header">
+              <div>
+                <p class="eyebrow">GOOGLE ACCOUNT</p>
+                <h2>Sign in and sync ADOS across devices</h2>
+                <p class="google-connection-copy">Use Google to sync your tasks, notes and reminders. Google Calendar access is optional and can be connected below.</p>
+                <p class="google-privacy-note">Existing email-code account data is separate. Export it from an older ADOS version before switching; it is not moved automatically.</p>
+              </div>
+              <div class="google-actions">
+                <div id="google-signin-button" aria-label="Sign in with Google" hidden></div>
+                <button class="calendar-action-button" id="sync-google-native" type="button" hidden>Sign in with Google</button>
+                <button class="calendar-action-button secondary" id="sync-now" type="button" disabled>Sync now</button>
+                <button class="calendar-action-button secondary" id="sync-recover" type="button" hidden>Keep both versions</button>
+                <button class="calendar-action-button secondary" id="sync-sign-out" type="button" hidden>Sign out</button>
+              </div>
+            </div>
+            <p class="google-connection-status" id="sync-status" role="status" aria-live="polite">Checking Google sign-in…</p>
+            <hr class="settings-service-divider">
             <div class="google-connection-header">
               <div>
                 <p class="eyebrow">GOOGLE CALENDAR</p>
@@ -277,47 +294,26 @@
                 <p class="google-connection-copy">ADOS tasks sync to your primary Google Calendar. Other Google events appear here as read-only. Add the same Google account in Samsung Calendar to see it there too.</p>
               </div>
               <div class="google-actions">
-                <button class="calendar-action-button" id="google-connect" type="button">Connect Google</button>
+                <button class="calendar-action-button" id="google-connect" type="button">Connect Google Calendar</button>
                 <button class="calendar-action-button secondary" id="google-sync" type="button">Sync now</button>
                 <button class="calendar-action-button secondary" id="google-disconnect" type="button" hidden>Disconnect</button>
               </div>
             </div>
             <p class="google-connection-status" id="google-connection-status" role="status" aria-live="polite"></p>
-            <p class="google-privacy-note">Google access tokens stay in memory, not on this device. ADOS keeps a local view of read-only Google events and all task changes while syncing is interrupted. Reconnect after reopening the app or when your session expires. <a href="GOOGLE_CALENDAR_SETUP.md" target="_blank" rel="noopener">Set up Google sign-in</a></p>
+            <p class="google-privacy-note">Calendar permission is separate from task sign-in. Google access tokens stay in memory, not on this device. ADOS keeps a local view of read-only Google events and all task changes while syncing is interrupted. Reconnect after reopening the app or when your session expires. <a href="GOOGLE_CALENDAR_SETUP.md" target="_blank" rel="noopener">Google Calendar setup</a></p>
           </section>
           <section class="google-connection-card" aria-label="Push reminder settings">
             <div class="google-connection-header">
               <div>
                 <p class="eyebrow">PUSH REMINDERS</p>
                 <h2>Get reminders when ADOS is closed</h2>
-                <p class="google-connection-copy" id="reminder-copy">Sign in and enable notifications on this device. Permission is requested only when you choose to enable them.</p>
+                <p class="google-connection-copy" id="reminder-copy">Sign in with Google in the account section, then enable notifications on this device. Permission is requested only when you choose to enable them.</p>
               </div>
               <div class="google-actions">
-                <button class="calendar-action-button" id="push-sign-in" type="button">Sign in for reminders</button>
                 <button class="calendar-action-button secondary" id="push-enable" type="button" disabled>Enable notifications</button>
-                <button class="calendar-action-button secondary" id="push-sign-out" type="button" hidden>Sign out</button>
               </div>
             </div>
-            <p class="google-connection-status" id="push-connection-status" role="status" aria-live="polite">Checking notification sign-in…</p>
-          </section>
-          <section class="google-connection-card" aria-label="Task synchronization">
-            <div class="google-connection-header">
-              <div>
-                <p class="eyebrow">TASK SYNC</p>
-                <h2>Keep tasks together across devices</h2>
-                <p class="google-connection-copy">Sign in with an email code or Google. Tasks stay on this device when signed out; different accounts stay separate.</p>
-              </div>
-              <div class="google-actions">
-                <button class="calendar-action-button" id="sync-sign-in" type="button">Sign in</button>
-                <button class="calendar-action-button secondary" id="sync-google-native" type="button" hidden>Sign in with Google</button>
-                <button class="calendar-action-button secondary" id="sync-with-biometric" type="button" disabled hidden>Biometric</button>
-                <button class="calendar-action-button secondary" id="sync-now" type="button" disabled>Sync now</button>
-                <button class="calendar-action-button secondary" id="sync-recover" type="button" hidden>Keep both versions</button>
-                <button class="calendar-action-button secondary" id="sync-sign-out" type="button" hidden>Sign out</button>
-              </div>
-            </div>
-            <div id="google-signin-button" class="google-actions" aria-label="Sign in with Google" hidden></div>
-            <p class="google-connection-status" id="sync-status" role="status" aria-live="polite">Checking task sync…</p>
+            <p class="google-connection-status" id="push-connection-status" role="status" aria-live="polite">Checking notification settings…</p>
           </section>
           <section class="google-connection-card" aria-label="Appearance and installation">
             <div class="google-connection-header">

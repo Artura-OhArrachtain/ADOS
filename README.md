@@ -4,7 +4,7 @@ ADOS is a free, ADHD-friendly task organizer and planner. It is a local-first we
 
 ## Azure migration status
 
-The Azure frontend is available at [ADOS on Azure](https://kind-pond-0d7c21c1e.6.azurestaticapps.net/). Select the ADOS emblem to open **Settings → Task sync** and sign in with the same account on each device. The Azure task API and client have been tested for two-way browser/Android sync and simultaneous task creation in two browser tabs. Concurrent conflicting edits can be recovered with **Keep both versions**. Older clients and previously queued operations do not have the new conflict-detection information.
+The Azure frontend is available at [ADOS on Azure](https://kind-pond-0d7c21c1e.6.azurestaticapps.net/). Select the ADOS emblem to open **Settings → Google account** and sign in with the same Google account on each device. The Azure task API and client have been tested for two-way browser/Android sync and simultaneous task creation in two browser tabs. Concurrent conflicting edits can be recovered with **Keep both versions**. Older clients and previously queued operations do not have the new conflict-detection information.
 
 `infra/backend.bicep` provisions the Function App, Cosmos DB, managed identity, and monitoring; `infra/reminders.bicep` provisions the reminder Key Vault access. Browser background delivery remains unverified. The legacy Firebase Hosting site has been disabled, its stored versions deleted, and its Firestore database removed. The default Hosting site record and Google Cloud project remain because the project also supports Google Calendar sign-in. Browser-local data is specific to its origin and does not transfer automatically.
 
@@ -26,7 +26,7 @@ Uploads are limited to 10 MB, PDF documents to 20 pages, and OCR to English. Ima
 - Install the Android APK directly; tasks and preferences remain on the device.
 - Import and export calendar events with `.ics` files. Events with UIDs over 1,024 characters are skipped so imported tasks remain compatible with sync.
 - Export and import a JSON backup of all tasks, saved Pal materials, notebooks, entries and sources from Settings. Sign in first. JSON backups are unencrypted and contain private data; store them securely. Original uploads and unsaved drafts are not included. Imports merge into the signed-in account and keep existing items with matching IDs.
-- Sign in to task sync with an email code or Google. These sign-in methods keep separate accounts; they do not automatically link or merge data.
+- Sign in to task sync with Google. Email-code sign-in is no longer available in the current client. Data in an older email-code account must be exported from an older ADOS version and imported after signing in with Google; accounts are not automatically merged.
 - **Optionally connect Google Calendar**: dated ADOS tasks sync to the primary calendar, while Google-only events are shown read-only. A local event snapshot and all ADOS task changes remain available while the connection is interrupted.
 - Browser Web Push uses an Azure-backed schedule but delivery is unverified. Android uses local notifications.
 
@@ -69,9 +69,9 @@ The Android sign-in plugin uses a **Web application** OAuth client ID. ADOS uses
 
 Google Cloud must also have an **Android** OAuth client in the same project, registered for package `com.ados.organizer` and the APK signing certificate SHA-1. For the current debug build, the SHA-1 is `3F:6E:D3:C2:96:E3:7E:46:76:B9:4C:65:FB:4F:9F:A8:71:5B:01:9B`. Release builds need their own Android OAuth client for the release signing certificate.
 
-The current Android build does not require `google-services.json` or Firebase Authentication. Google Calendar still requires the separate Google Cloud OAuth clients described above.
+The current Android build does not require `google-services.json` or Firebase Authentication. Google task sign-in uses Google Cloud OAuth clients; Calendar access additionally requests its own optional Calendar scope.
 
-In the app, select the ADOS emblem and go to **Settings → Connect Google** to sign in. See [Google Calendar sign-in setup](./GOOGLE_CALENDAR_SETUP.md) for details.
+In the app, select the ADOS emblem and go to **Settings → Google account → Connect Google Calendar** to grant optional Calendar access. See [Google Calendar sign-in setup](./GOOGLE_CALENDAR_SETUP.md) for details.
 
 ### Push notifications
 
@@ -81,7 +81,7 @@ The development Android app schedules reminders locally after notification permi
 
 ## Google Calendar
 
-Google sign-in is optional and disabled until you configure an OAuth client ID. Follow [Google Calendar sign-in setup](./GOOGLE_CALENDAR_SETUP.md).
+Task sync uses Google sign-in. Optional Google Calendar access is disabled until you configure an OAuth client ID. Follow [Google Calendar sign-in setup](./GOOGLE_CALENDAR_SETUP.md).
 
 `google-calendar-config.js` contains public OAuth client IDs only. Never put a client secret or other private credential in this static app. For GitHub Pages, authorize the site's origin (for example, `https://<username>.github.io`) in Google Cloud; do not include the repository path.
 

@@ -4,7 +4,7 @@ ADOS uses Google's OAuth token flow. The PWA uses Google Identity Services in th
 
 ## Google sign-in for task sync
 
-The **Task sync** settings also support **Sign in with Google**. The browser sends the Google ID token to the Azure API, which verifies its signature, expiry, issuer, and audience before using the Google subject as the account ID. The ID token stays in memory and is sent only to ADOS API requests until it expires; sign in again after reopening the app or when prompted. Google and email-code accounts remain separate; signing in with Google does not link or merge an existing email-code account.
+Task sync uses Google sign-in only. The browser sends the Google ID token to the Azure API, which verifies its signature, expiry, issuer, and audience before using the Google subject as the account ID. The ID token stays in memory and is sent only to ADOS API requests until it expires; sign in again after reopening the app or when prompted. Data from a previous email-code account remains separate. Before switching, export it from an older ADOS version and import it after signing in with Google; the accounts are not automatically merged.
 
 The web OAuth client ID in `google-calendar-config.js` is shared with this sign-in flow. The Azure Function App must have `GOOGLE_CLIENT_ID` set to that same Web application client ID; `infra/backend.bicep` supplies the currently configured ID by default. If you change OAuth clients, update both the frontend configuration and the backend setting, then deploy the backend. Authorize the app's origins in Google Cloud as described below.
 
@@ -19,7 +19,7 @@ The web OAuth client ID in `google-calendar-config.js` is shared with this sign-
    - Package name: `com.ados.organizer`.
    - SHA-1 certificate fingerprint: use the signing certificate for the APK. For a local debug build, get it with `keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android -keypass android` after the first Android build creates that file. For a release APK, register the release signing certificate too. Never commit a keystore or its passwords.
    - Do not put the Android client ID in JavaScript. The Android client is registered in Google Cloud to verify the app identity; the native plugin uses the Web client ID.
-7. For the PWA, serve ADOS from HTTPS (or localhost). For Android, build and install the debug APK as described in the README. Then select the ADOS emblem and choose **Settings → Connect Google**.
+7. For the PWA, serve ADOS from HTTPS (or localhost). For Android, build and install the debug APK as described in the README. Sign in with Google under **Settings → Google account**. To enable Calendar sync, select **Connect Google Calendar** in that same section and grant Calendar access.
 
 Google may show an unverified-app warning while the consent screen is in testing. Public distribution may require Google's OAuth verification for the requested Calendar scope.
 
