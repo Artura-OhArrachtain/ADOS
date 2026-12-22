@@ -82,6 +82,14 @@ jobs:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Configure Google sign-in
+        env:
+          RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+          FUNCTION_APP: ${{ vars.AZURE_FUNCTION_APP }}
+        run: |
+          google_client_id="$(node -p "global.window = {}; require('./google-calendar-config.js'); window.DAYLIGHT_GOOGLE_CLIENT_ID")"
+          test -n "$google_client_id" && test "$google_client_id" != "undefined"
+          az functionapp config appsettings set --resource-group "$RESOURCE_GROUP" --name "$FUNCTION_APP" --settings "GOOGLE_CLIENT_ID=$google_client_id" --only-show-errors --output none
       - name: Deploy backend
         env:
           RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}

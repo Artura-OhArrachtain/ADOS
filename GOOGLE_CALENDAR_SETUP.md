@@ -6,7 +6,7 @@ ADOS uses Google's OAuth token flow. The PWA uses Google Identity Services in th
 
 Task sync uses Google sign-in only. The browser sends the Google ID token to the Azure API, which verifies its signature, expiry, issuer, and audience before using the Google subject as the account ID. The ID token stays in memory and is sent only to ADOS API requests until it expires; sign in again after reopening the app or when prompted. Data from a previous email-code account remains separate. Before switching, export it from an older ADOS version and import it after signing in with Google; the accounts are not automatically merged.
 
-The web OAuth client ID in `google-calendar-config.js` is shared with this sign-in flow. The Azure Function App must have `GOOGLE_CLIENT_ID` set to that same Web application client ID; `infra/backend.bicep` supplies the currently configured ID by default. If you change OAuth clients, update both the frontend configuration and the backend setting, then deploy the backend. Authorize the app's origins in Google Cloud as described below.
+The web OAuth client ID in `google-calendar-config.js` is shared with this sign-in flow. The Azure Function App must have `GOOGLE_CLIENT_ID` set to that same Web application client ID; `infra/backend.bicep` supplies the currently configured ID by default. The backend deployment workflow also sets it from `google-calendar-config.js`. If you change OAuth clients, update the frontend configuration and deploy the frontend and backend. Authorize the app's origins in Google Cloud as described below.
 
 ## Configure the app
 
