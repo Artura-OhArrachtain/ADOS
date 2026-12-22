@@ -67,7 +67,7 @@ The debug APK is written to `android/app/build/outputs/apk/debug/app-debug.apk`.
 
 The Android sign-in plugin uses a **Web application** OAuth client ID. ADOS uses `DAYLIGHT_GOOGLE_ANDROID_CLIENT_ID`, which may differ from the PWA's `DAYLIGHT_GOOGLE_CLIENT_ID`. Both are public client IDs; never put a client secret in this file.
 
-Google Cloud must also have an **Android** OAuth client in the same project, registered for package `com.ados.organizer` and the APK signing certificate SHA-1. For the current debug build, the SHA-1 is `3F:6E:D3:C2:96:E3:7E:46:76:B9:4C:65:FB:4F:9F:A8:71:5B:01:9B`. Release builds need their own Android OAuth client for the release signing certificate.
+Google Cloud must also have an **Android** OAuth client in the same project, registered for package `com.ados.organizer` and the installed APK's signing certificate SHA-1. Check the actual APK with `apksigner verify --print-certs android/app/build/outputs/apk/debug/app-debug.apk`. GitHub Actions debug builds use the runner's debug key, which can differ between builds; register the fingerprint of each installed build or use a consistently signed build. Release builds need their own Android OAuth client for the release signing certificate.
 
 The current Android build does not require `google-services.json` or Firebase Authentication. Google task sign-in uses Google Cloud OAuth clients; Calendar access additionally requests its own optional Calendar scope.
 
