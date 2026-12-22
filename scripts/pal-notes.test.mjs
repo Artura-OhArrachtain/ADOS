@@ -6,7 +6,7 @@ import vm from "node:vm";
 const source = (await readFile(new URL("../assistant.js", import.meta.url), "utf8"))
   .replace(/^import .*;\n/gm, "");
 
-function createPal({ beforeFetch, onWorkerMessage, books: initialBooks, items: initialItems, historyAvailable = true } = {}) {
+function createPal({ beforeFetch, onWorkerMessage, books: initialBooks, items: initialItems, historyAvailable = true, confirmWeb = true } = {}) {
   class Element {
     constructor(select = false) {
       this.select = select;
@@ -78,7 +78,8 @@ function createPal({ beforeFetch, onWorkerMessage, books: initialBooks, items: i
         else this.onmessage({ data: { id: message.id, text: "Transcribed text", answer: "Local answer", index: 0 } });
       }
     },
-    URL, TextEncoder, console, confirm: () => true, crypto: { randomUUID: () => `entry-id-${++nextId}` },
+    URL, TextEncoder, console, confirm: (message) => typeof confirmWeb === "function" ? confirmWeb(message) : confirmWeb,
+    crypto: { randomUUID: () => `entry-id-${++nextId}` },
     fetch: async (url, options) => {
       const operation = options.body && JSON.parse(options.body);
       requests.push({ url, operation });
@@ -326,12 +327,10 @@ test("notebook selection stays synchronized between Pal and Pal's Notes", async 
   const notesSelect = pal.elements.get("#pal-notebook-select");
   const answerSelect = pal.elements.get("#assistant-notebook-select");
   const noteSelect = pal.elements.get("#assistant-note-notebook-select");
-  const publicSelect = pal.elements.get("#assistant-public-notebook-select");
   answerSelect.value = "two";
   answerSelect.listeners.change();
   assert.equal(notesSelect.value, "two");
   assert.equal(noteSelect.value, "two");
-  assert.equal(publicSelect.value, "two");
   await vm.runInContext('saveNotebookEntry("Question", "Answer", [])', pal.context);
   assert.equal(pal.requests.at(-1).operation.notebookId, "two");
   notesSelect.value = "one";
@@ -363,12 +362,10 @@ test("notes and both answer types save to the selected notebook with their sourc
   assert.match(operation.text, /Local answer/);
   assert.equal(operation.sources[0].title, "Source note");
 
-  pal.elements.get("#assistant-public-query").value = "Public question";
-  await pal.elements.get("#assistant-public-search").listeners.click();
-  const publicSelect = pal.elements.get("#assistant-public-notebook-select");
-  publicSelect.value = "two";
-  publicSelect.listeners.change();
-  await pal.elements.get("#assistant-save-public-notebook").listeners.click();
+  await ask(pal, "Public question");
+  answerSelect.value = "two";
+  answerSelect.listeners.change();
+  await pal.elements.get("#assistant-save-answer-notebook").listeners.click();
   operation = pal.requests.at(-1).operation;
   assert.equal(operation.notebookId, "two");
   assert.match(operation.text, /Public answer/);
@@ -378,13 +375,12 @@ test("notes and both answer types save to the selected notebook with their sourc
 test("answers cannot be saved before generation or after changing accounts", async () => {
   const pal = createPal();
   await new Promise(setImmediate);
-  const button = pal.elements.get("#assistant-save-public-notebook");
+  const button = pal.elements.get("#assistant-save-answer-notebook");
   const before = pal.requests.length;
   await button.listeners.click();
   assert.equal(pal.requests.length, before);
   assert.match(pal.elements.get("#assistant-status").textContent, /Generate an answer/);
-  pal.elements.get("#assistant-public-query").value = "Public question";
-  await pal.elements.get("#assistant-public-search").listeners.click();
+  await ask(pal, "Public question");
   pal.setAccount("another-account");
   await vm.runInContext("refreshAccount()", pal.context);
   const after = pal.requests.length;
@@ -475,15 +471,57 @@ test("a new question is not steered by the previous one", async () => {
   assert.deepEqual([...pal.workerRequests.at(-1).excerpts], [groceryNote.text]);
 });
 
-test("questions that match too few words, or only common words, find nothing", async () => {
-  const pal = createPal({ items: [structuredClone(dentistNote)] });
+test("declining web search keeps unmatched questions private", async () => {
+  const pal = createPal({ items: [structuredClone(dentistNote)], confirmWeb: false });
   await new Promise(setImmediate);
   const asked = pal.workerRequests.length;
   for (const question of ["What is the capital of Mongolia, appointment?", "What is this about?"]) {
     await ask(pal, question);
     assert.equal(pal.workerRequests.length, asked);
-    assert.match(pal.elements.get("#assistant-status").textContent, /No matching notes/);
+    assert.match(pal.elements.get("#assistant-status").textContent, /not sent to the web/);
   }
+  assert.equal(pal.requests.filter((request) => request.url.endsWith("/public-search")).length, 0);
+});
+
+test("unmatched questions reach the web only after confirmation and share the answer area", async () => {
+  const pal = createPal({ items: [structuredClone(dentistNote)] });
+  await new Promise(setImmediate);
+  const question = "What is the capital of Mongolia?";
+  await ask(pal, question);
+  const webRequest = pal.requests.find((request) => request.url.endsWith("/public-search"));
+  assert.deepEqual(webRequest.operation, { query: question });
+  assert.match(pal.elements.get("#assistant-answer").children[0].textContent, /Public answer/);
+  assert.equal(pal.history[0].kind, "public");
+});
+
+test("matching notes are answered privately without requesting web permission", async () => {
+  let confirmations = 0;
+  const pal = createPal({ items: [structuredClone(dentistNote)], confirmWeb: () => { confirmations += 1; return true; } });
+  await new Promise(setImmediate);
+  await ask(pal, "When is the dentist appointment?");
+  assert.equal(confirmations, 0);
+  assert.equal(pal.requests.filter((request) => request.url.endsWith("/public-search")).length, 0);
+  assert.match(pal.elements.get("#assistant-answer").children[0].textContent, /Local answer/);
+});
+
+test("a changed account prevents an approved web search from being sent", async () => {
+  const pal = createPal({ items: [] });
+  await new Promise(setImmediate);
+  pal.context.window.ADOSAzureSync.accessToken = async () => {
+    pal.setAccount("another-account");
+    return "token";
+  };
+  await ask(pal, "Public question");
+  assert.equal(pal.requests.filter((request) => request.url.endsWith("/public-search")).length, 0);
+  assert.match(pal.elements.get("#assistant-status").textContent, /account changed/);
+});
+
+test("overlong unmatched questions are not sent to web search", async () => {
+  const pal = createPal({ items: [] });
+  await new Promise(setImmediate);
+  await ask(pal, "x".repeat(1001));
+  assert.match(pal.elements.get("#assistant-status").textContent, /at most 1,000 characters/);
+  assert.equal(pal.requests.filter((request) => request.url.endsWith("/public-search")).length, 0);
 });
 
 test("a follow-up keeps the previous source excerpt and needs a first question", async () => {
@@ -529,8 +567,7 @@ test("answers go to history, which saves to a notebook with an origin, deletes a
     { kind: "private", question: "Useful information?", answer: "Local answer" });
   assert.equal(pal.history[0].sources[0].text, "Useful synthetic information");
 
-  pal.elements.get("#assistant-public-query").value = "Public question";
-  await pal.elements.get("#assistant-public-search").listeners.click();
+  await ask(pal, "Public question");
   assert.deepEqual(pal.history.map((record) => record.kind), ["public", "private"]);
   assert.deepEqual(historyRows(pal).map((row) => row.children[0].children[0].textContent),
     ["Web: Public question", "Pal: Useful information?"]);
@@ -564,9 +601,8 @@ test("answer Save to notebook marks answers and leaves plain notes without an or
   await ask(pal, "Useful information?");
   await pal.elements.get("#assistant-save-answer-notebook").listeners.click();
   assert.equal(pal.requests.at(-1).operation.origin, "pal-answer");
-  pal.elements.get("#assistant-public-query").value = "Public question";
-  await pal.elements.get("#assistant-public-search").listeners.click();
-  await pal.elements.get("#assistant-save-public-notebook").listeners.click();
+  await ask(pal, "Public question");
+  await pal.elements.get("#assistant-save-answer-notebook").listeners.click();
   assert.equal(pal.requests.at(-1).operation.origin, "public-answer");
 });
 

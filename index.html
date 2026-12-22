@@ -176,31 +176,20 @@
             <p class="calendar-help">Save note keeps a separate source note; Save to notebook keeps a copy in Pal's Notes.</p>
           </section>
 
-          <section class="google-connection-card assistant-card" aria-label="Ask about notes and materials">
+          <section class="google-connection-card assistant-card" aria-label="Ask Pal">
             <h2 class="settings-card-title">Ask Pal</h2>
-            <label for="assistant-question">Question about your notes and materials</label>
+            <label for="assistant-question">Your question</label>
             <textarea id="assistant-question" rows="3" maxlength="2000"></textarea>
             <div class="calendar-actions">
-              <button class="calendar-action-button" id="assistant-ask" type="button">Ask privately</button>
+              <button class="calendar-action-button" id="assistant-ask" type="button">Ask Pal</button>
               <button class="calendar-action-button secondary" id="assistant-ask-follow-up" type="button">Ask a follow-up</button>
             </div>
-            <p class="calendar-help">Answers are short extracts from your notes and materials, not full conversations, and may be inaccurate. Check the source excerpt. Saved answers are not searched. Ask a follow-up to keep using the last answer's source.</p>
+            <p class="calendar-help">Pal searches your notes and materials first. If none match, Pal asks before sending your question to Groq and its search provider Exa. Do not send private information to the web. Answers can be inaccurate; check their sources. Follow-up uses the last private answer's source, not a full conversation.</p>
             <div id="assistant-answer" aria-live="polite"></div>
             <label for="assistant-notebook-select">Notebook</label>
             <select id="assistant-notebook-select"></select>
             <button class="calendar-action-button secondary" id="assistant-save-answer-notebook" type="button">Save to notebook</button>
             <p class="calendar-help">Create and manage notebooks in the Pal's Notes tab.</p>
-          </section>
-          <section class="google-connection-card assistant-card" aria-label="Public web search">
-            <h2 class="settings-card-title">Search the public web</h2>
-            <label for="assistant-public-query">Public question</label>
-            <textarea id="assistant-public-query" rows="3" maxlength="1000"></textarea>
-            <p class="calendar-help">Only the question entered here is sent to Groq and its search provider Exa. Do not enter private notes or material. Results can be inaccurate; check the links.</p>
-            <button class="calendar-action-button" id="assistant-public-search" type="button">Search publicly</button>
-            <div id="assistant-public-answer" aria-live="polite"></div>
-            <label for="assistant-public-notebook-select">Notebook</label>
-            <select id="assistant-public-notebook-select"></select>
-            <button class="calendar-action-button secondary" id="assistant-save-public-notebook" type="button">Save to notebook</button>
           </section>
           <section class="google-connection-card assistant-card" aria-label="Pal history">
             <h2 class="settings-card-title">History</h2>

@@ -11,8 +11,8 @@ const fileInput = document.querySelector("#assistant-file");
 const questionInput = document.querySelector("#assistant-question");
 const itemsElement = document.querySelector("#assistant-items");
 const answerElement = document.querySelector("#assistant-answer");
-const publicQuery = document.querySelector("#assistant-public-query");
-const publicAnswer = document.querySelector("#assistant-public-answer");
+const askButton = document.querySelector("#assistant-ask");
+const followUpButton = document.querySelector("#assistant-ask-follow-up");
 const recordButton = document.querySelector("#assistant-record");
 const voiceLanguage = document.querySelector("#assistant-voice-language");
 const recordProgress = document.querySelector("#assistant-record-progress");
@@ -22,7 +22,6 @@ const notebookSelects = [
   notebookSelect,
   document.querySelector("#assistant-note-notebook-select"),
   document.querySelector("#assistant-notebook-select"),
-  document.querySelector("#assistant-public-notebook-select"),
   document.querySelector("#assistant-history-notebook-select")
 ];
 const notebookEntries = document.querySelector("#pal-notebook-entries");
@@ -44,8 +43,8 @@ let history = [];
 let historyQueue = Promise.resolve();
 let lastSource;
 let editing;
-let privateAnswer;
-let publicSearchAnswer;
+let currentAnswer;
+let questionPending = false;
 let recorder;
 let recordingBusy = false;
 let workerFailure;
@@ -673,21 +672,15 @@ document.querySelector("#assistant-save-note-notebook").addEventListener("click"
   }
 });
 
-for (const [selector, getAnswer, origin] of [
-  ["#assistant-save-answer-notebook", () => privateAnswer, "pal-answer"],
-  ["#assistant-save-public-notebook", () => publicSearchAnswer, "public-answer"]
-]) {
-  document.querySelector(selector).addEventListener("click", async () => {
-    try {
-      const answer = getAnswer();
-      if (!answer) throw new Error("Generate an answer before saving it to a notebook.");
-      await saveNotebookEntry(answer.title, answer.text, answer.sources, answer.account, origin);
-    } catch (error) {
-      console.error("Could not save Pal's answer.", error);
-      setStatus(error.message);
-    }
-  });
-}
+document.querySelector("#assistant-save-answer-notebook").addEventListener("click", async () => {
+  try {
+    if (!currentAnswer) throw new Error("Generate an answer before saving it to a notebook.");
+    await saveNotebookEntry(currentAnswer.title, currentAnswer.text, currentAnswer.sources, currentAnswer.account, currentAnswer.origin);
+  } catch (error) {
+    console.error("Could not save Pal's answer.", error);
+    setStatus(error.message);
+  }
+});
 
 fileInput.addEventListener("change", async () => {
   const file = fileInput.files?.[0];
@@ -707,6 +700,10 @@ fileInput.addEventListener("change", async () => {
 });
 
 async function askPal(followUp) {
+  if (questionPending) return;
+  questionPending = true;
+  askButton.disabled = true;
+  followUpButton.disabled = true;
   try {
     if (!window.ADOSAzureSync?.accountId()) throw new Error("Sign in with Google before using the helper.");
     const question = questionInput.value.trim();
@@ -720,7 +717,15 @@ async function askPal(followUp) {
       excerpts = [{ title: lastSource.title, text: lastSource.text },
         ...excerpts.filter((excerpt) => excerpt.text !== lastSource.text)].slice(0, 4);
     }
-    if (!excerpts.length) throw new Error("No matching notes or materials found. Try different words.");
+    if (!excerpts.length) {
+      if (question.length > 1000) throw new Error("Web search questions must be at most 1,000 characters.");
+      if (!confirm("No matching notes or materials found. Send this question to Groq and Exa to search the public web? Do not send private information.")) {
+        setStatus("No matching notes or materials found. Your question was not sent to the web.");
+        return;
+      }
+      await searchPublic(question, account, revision);
+      return;
+    }
     setStatus("Preparing a local answer; the first model download may be large…");
     const result = await localAI("answer", {
       question,
@@ -792,77 +797,74 @@ async function askPal(followUp) {
       answerElement.append(source);
     }
     const source = excerpts[answerIndex];
-    privateAnswer = {
+    currentAnswer = {
       account, title: question, text: `Question: ${question}\n\nAnswer: ${fullAnswer}`,
-      sources: [{ title: source.title.slice(0, 200), text: source.text }]
+      sources: [{ title: source.title.slice(0, 200), text: source.text }], origin: "pal-answer"
     };
     lastSource = { account, title: source.title, text: source.text };
     setStatus("Answer generated on this device. Check the source excerpts.");
-    await addHistory({ kind: "private", question, answer: fullAnswer, sources: privateAnswer.sources }, account);
+    await addHistory({ kind: "private", question, answer: fullAnswer, sources: currentAnswer.sources }, account);
   } catch (error) {
     console.error("Could not answer question.", error);
     setStatus(error.message);
+  } finally {
+    questionPending = false;
+    askButton.disabled = false;
+    followUpButton.disabled = false;
   }
 }
 
-document.querySelector("#assistant-ask").addEventListener("click", () => askPal(false));
-document.querySelector("#assistant-ask-follow-up").addEventListener("click", () => askPal(true));
+askButton.addEventListener("click", () => askPal(false));
+followUpButton.addEventListener("click", () => askPal(true));
 
-document.querySelector("#assistant-public-search").addEventListener("click", async () => {
-  try {
-    const account = window.ADOSAzureSync?.accountId();
-    if (!account) throw new Error("Sign in with Google before searching.");
-    const revision = accountRevision;
-    const query = publicQuery.value.trim();
-    if (!query) throw new Error("Enter a public question first.");
-    const token = await window.ADOSAzureSync.accessToken();
-    if (window.ADOSAzureSync.accountId() !== account || accountRevision !== revision) throw new Error("The signed-in account changed.");
-    setStatus("Searching the public web with Groq and Exa…");
-    const response = await fetch(`${apiUrl}/public-search`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ query }),
-      cache: "no-store"
-    });
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.error || `Public search failed (HTTP ${response.status}).`);
-    if (window.ADOSAzureSync.accountId() !== account || accountRevision !== revision) throw new Error("The signed-in account changed.");
-    if (typeof result.answer !== "string" || !Array.isArray(result.sources)) throw new Error("Invalid public search response.");
-    publicAnswer.replaceChildren();
-    const answer = document.createElement("p");
-    answer.textContent = result.answer;
-    publicAnswer.append(answer);
-    const heading = document.createElement("p");
-    heading.textContent = "Search sources (check these independently):";
-    publicAnswer.append(heading);
-    const list = document.createElement("ul");
-    for (const source of result.sources) {
-      let url;
-      try { url = new URL(source.url); } catch { continue; }
-      if (!["http:", "https:"].includes(url.protocol)) continue;
-      const item = document.createElement("li");
-      const link = document.createElement("a");
-      link.href = url.href;
-      link.textContent = source.title;
-      link.target = "_blank";
-      link.rel = "noopener noreferrer";
-      item.append(link);
-      list.append(item);
-    }
-    publicAnswer.append(list);
-    publicSearchAnswer = {
-      account, title: query, text: `Question: ${query}\n\nAnswer: ${result.answer}`,
-      sources: result.sources.filter((source) => typeof source.title === "string" && source.title.trim() &&
-          typeof source.url === "string" && /^https?:\/\//i.test(source.url))
-        .slice(0, 10).map((source) => ({ title: source.title.slice(0, 200), url: source.url }))
-    };
-    setStatus("Public search complete. Check the linked sources.");
-    await addHistory({ kind: "public", question: query, answer: result.answer, sources: publicSearchAnswer.sources }, account);
-  } catch (error) {
-    console.error("Could not search the public web.", error);
-    setStatus(error.message);
+async function searchPublic(query, account, revision) {
+  if (window.ADOSAzureSync.accountId() !== account || accountRevision !== revision) throw new Error("The signed-in account changed.");
+  const token = await window.ADOSAzureSync.accessToken();
+  if (window.ADOSAzureSync.accountId() !== account || accountRevision !== revision) throw new Error("The signed-in account changed.");
+  setStatus("Searching the public web with Groq and Exa…");
+  const response = await fetch(`${apiUrl}/public-search`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ query }),
+    cache: "no-store"
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || `Public search failed (HTTP ${response.status}).`);
+  if (window.ADOSAzureSync.accountId() !== account || accountRevision !== revision) throw new Error("The signed-in account changed.");
+  if (typeof result.answer !== "string" || !Array.isArray(result.sources)) throw new Error("Invalid public search response.");
+  answerElement.replaceChildren();
+  const answer = document.createElement("p");
+  answer.textContent = result.answer;
+  answerElement.append(answer);
+  const heading = document.createElement("p");
+  heading.textContent = "Search sources (check these independently):";
+  answerElement.append(heading);
+  const list = document.createElement("ul");
+  for (const source of result.sources) {
+    let url;
+    try { url = new URL(source.url); } catch { continue; }
+    if (!["http:", "https:"].includes(url.protocol)) continue;
+    const item = document.createElement("li");
+    const link = document.createElement("a");
+    link.href = url.href;
+    link.textContent = source.title;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    item.append(link);
+    list.append(item);
   }
-});
+  answerElement.append(list);
+  currentAnswer = {
+    account, title: query, text: `Question: ${query}\n\nAnswer: ${result.answer}`,
+    sources: result.sources.filter((source) => typeof source.title === "string" && source.title.trim() &&
+        typeof source.url === "string" && /^https?:\/\//i.test(source.url))
+      .slice(0, 10).map((source) => ({ title: source.title.slice(0, 200), url: source.url })),
+    origin: "public-answer"
+  };
+  lastSource = undefined;
+  setStatus("Public search complete. Check the linked sources.");
+  await addHistory({ kind: "public", question: query, answer: result.answer, sources: currentAnswer.sources }, account);
+}
 
 recordButton.addEventListener("click", async () => {
   if (recorder?.state === "recording") {
@@ -968,13 +970,10 @@ async function refreshAccount() {
     history = [];
     lastSource = undefined;
     setEditing(undefined);
-    privateAnswer = undefined;
-    publicSearchAnswer = undefined;
+    currentAnswer = undefined;
     noteInput.value = "";
     questionInput.value = "";
     answerElement.replaceChildren();
-    publicQuery.value = "";
-    publicAnswer.replaceChildren();
     notebookName.value = "";
     entryTitle.value = "";
     entryText.value = "";
