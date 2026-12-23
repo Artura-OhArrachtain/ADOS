@@ -1,0 +1,410 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#f8f4e9">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="ADOS">
+    <link rel="manifest" href="manifest.webmanifest">
+    <link rel="icon" href="icon-192.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" sizes="180x180" href="icon-180.png">
+    <title>ADOS — your gentle planner</title>
+    <link rel="stylesheet" href="styles.css">
+    <script src="google-calendar-config.js" defer></script>
+    <script id="google-identity-services" src="https://accounts.google.com/gsi/client" async defer></script>
+    <script src="native-google-auth.js" defer></script>
+    <script src="task-merge.js" defer></script>
+    <script src="calendar-ics.js" defer></script>
+    <script src="analytics.js" defer></script>
+    <script src="backup.js" defer></script>
+    <script src="app.js" defer></script>
+    <script src="auth.js" defer></script>
+    <script src="azure-sync.js" defer></script>
+    <script src="assistant.js" type="module"></script>
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar" aria-label="Main navigation">
+        <button class="brand" type="button" data-view="settings" aria-label="ADOS settings">
+          <img class="brand-mark" src="icon-192.svg" alt="">
+          <span>ADOS</span>
+        </button>
+        <p class="side-label">YOUR SPACE</p>
+        <nav class="nav-list">
+          <button class="nav-link active" data-view="today" aria-current="page">
+            <img class="nav-icon" src="nav-home.svg" alt=""> Today
+          </button>
+          <button class="nav-link" data-view="planner">
+            <img class="nav-icon" src="nav-planner.svg" alt=""> Planner
+          </button>
+          <button class="nav-link" data-view="all">
+            <img class="nav-icon" src="nav-all-tasks.svg" alt=""> All tasks
+          </button>
+          <button class="nav-link" data-view="assistant">
+            <img class="nav-icon" src="nav-pal.png" alt=""> Pal
+          </button>
+          <button class="nav-link" data-view="pal-notes" aria-label="Pal's Notes">
+            <img class="nav-icon" src="nav-pal-notes.png" alt=""> Pal's Notes
+          </button>
+        </nav>
+        <div class="sidebar-note">
+          <span class="note-sparkle" aria-hidden="true">✦</span>
+          <p>Small steps count.<br>You're doing enough.</p>
+        </div>
+        <p class="privacy-note"><span aria-hidden="true">●</span> Tasks are stored on this device and sync when signed in</p>
+      </aside>
+
+      <main class="main-content">
+        <header class="topbar">
+          <span class="topbar-date" id="topbar-date"></span>
+          <div class="topbar-actions">
+            <span class="topbar-status"><span class="status-dot"></span> A little progress is progress</span>
+          </div>
+        </header>
+
+        <section class="page-section" id="today-view">
+          <div class="greeting-row">
+            <div>
+              <p class="eyebrow">A FRESH PAGE</p>
+              <h1 id="greeting">Good morning</h1>
+              <p class="subheading" id="today-label"></p>
+            </div>
+            <div class="progress-card">
+              <span class="progress-ring" id="progress-ring" aria-hidden="true"><span id="progress-number">0%</span></span>
+              <span class="progress-copy"><strong id="progress-count">0 of 0 done</strong><small>Every little bit adds up</small></span>
+            </div>
+          </div>
+
+          <form class="quick-add" id="task-form">
+            <label class="sr-only" for="task-title">What’s on your mind?</label>
+            <span class="add-symbol" aria-hidden="true">＋</span>
+            <input id="task-title" name="title" type="text" maxlength="120" placeholder="What’s on your mind?" autocomplete="off" required>
+            <div class="form-options">
+              <label class="form-field">
+                <span class="sr-only">Date</span>
+                <span aria-hidden="true">▦</span>
+                <input id="task-date" name="date" type="date" aria-label="Task date">
+              </label>
+              <label class="form-field time-field">
+                <span class="sr-only">Reminder time</span>
+                <span aria-hidden="true">◷</span>
+                <input id="task-time" name="time" type="time" aria-label="Reminder time">
+              </label>
+              <label class="form-field category-field">
+                <span class="sr-only">Category</span>
+                <select id="task-category" name="category" aria-label="Category">
+                  <option value="Personal">Personal</option>
+                  <option value="Work">Work</option>
+                  <option value="Home">Home</option>
+                  <option value="Health">Health</option>
+                </select>
+              </label>
+              <button class="add-button" type="submit">Add task <span aria-hidden="true">↗</span></button>
+            </div>
+          </form>
+
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">YOUR DAY, YOUR PACE</p>
+              <h2>Today’s focus <span class="heading-sparkle" aria-hidden="true">✦</span></h2>
+            </div>
+            <span class="task-count" id="today-task-count">0 tasks</span>
+          </div>
+          <div class="task-list" id="today-task-list" aria-live="polite"></div>
+          <section class="google-connection-card analytics-card" aria-labelledby="insights-heading">
+            <p class="eyebrow">YOUR PROGRESS</p>
+            <h2 id="insights-heading">Insights</h2>
+            <p class="subheading">A gentle look at the last seven days, recorded on this device.</p>
+            <h3 class="settings-card-title">Task activity</h3>
+            <p class="calendar-help">Each task is counted once per day when checked off or moved forward after its due date. Checking it again on a different day counts again.</p>
+            <div class="analytics-summary">
+              <div><strong id="analytics-completed-total">0</strong><span>check-offs in 7 days</span></div>
+              <div><strong id="analytics-rolled-total">0</strong><span>rollovers in 7 days</span></div>
+            </div>
+            <div class="analytics-table-wrap">
+              <table class="analytics-table">
+                <thead><tr><th scope="col">Day</th><th scope="col">Checked off</th><th scope="col">Moved forward</th></tr></thead>
+                <tbody id="analytics-days"></tbody>
+              </table>
+            </div>
+            <p id="analytics-status" class="google-connection-status" role="status"></p>
+            <p class="calendar-help">Only activity recorded on this device since this feature was added is shown. Other devices, earlier activity and restored tasks aren't included. Records older than 90 days are removed when new activity is recorded. History is not included in JSON backups.</p>
+          </section>
+        </section>
+
+        <section class="page-section hidden" id="assistant-view">
+          <div class="page-title">
+            <p class="eyebrow">YOUR PRIVATE HELPER</p>
+            <h1>Pal</h1>
+            <p class="subheading">Notes and documents are processed on this device and sync to your Azure account. AI models download separately and can be slow on phones. This feature is still in development.</p>
+          </div>
+          <p id="assistant-status" class="google-connection-status" role="status" aria-live="polite">Sign in with Google to use your helper.</p>
+          <nav class="calendar-actions pal-section-nav" aria-label="Pal sections">
+            <button class="calendar-action-button secondary" id="pal-show-helper" type="button" aria-pressed="true" aria-controls="pal-helper-panel">Pal</button>
+            <button class="calendar-action-button secondary" id="pal-show-materials" type="button" aria-pressed="false" aria-controls="pal-materials-panel">Materials</button>
+          </nav>
+          <div id="pal-helper-panel">
+          <section class="google-connection-card assistant-card" aria-label="Private notes">
+            <h2 class="settings-card-title">Notes and voice</h2>
+            <label for="assistant-note">Write or record a note</label>
+            <textarea id="assistant-note" maxlength="40000" rows="4"></textarea>
+            <label for="assistant-voice-language">Spoken language</label>
+            <select id="assistant-voice-language">
+              <option value="en">English</option>
+              <option value="es">Spanish</option>
+              <option value="fr">French</option>
+              <option value="de">German</option>
+              <option value="it">Italian</option>
+              <option value="pt">Portuguese</option>
+              <option value="zh">Chinese</option>
+              <option value="ja">Japanese</option>
+              <option value="ar">Arabic</option>
+              <option value="hi">Hindi</option>
+              <option value="cy">Welsh</option>
+            </select>
+            <div class="calendar-actions">
+              <button class="calendar-action-button" id="assistant-record" type="button">Record voice note</button>
+              <button class="calendar-action-button secondary" id="assistant-save-note" type="button">Save note</button>
+            </div>
+            <p id="assistant-record-progress" class="calendar-help" role="timer"></p>
+            <p class="calendar-help">Record up to one minute. Transcription runs on this device; the multilingual model downloads about 80 MB the first time and may be slow. Accuracy varies by language; review the text. Only text you save is synced.</p>
+            <label for="assistant-note-notebook-select">Notebook</label>
+            <select id="assistant-note-notebook-select"></select>
+            <button class="calendar-action-button secondary" id="assistant-save-note-notebook" type="button">Save to notebook</button>
+            <p class="calendar-help">Save note keeps a separate source note; Save to notebook keeps a copy in Pal's Notes.</p>
+          </section>
+
+          <section class="google-connection-card assistant-card" aria-label="Ask Pal">
+            <h2 class="settings-card-title">Ask Pal</h2>
+            <label for="assistant-question">Your question</label>
+            <textarea id="assistant-question" rows="3" maxlength="2000"></textarea>
+            <div class="calendar-actions">
+              <button class="calendar-action-button" id="assistant-ask" type="button">Ask Pal</button>
+              <button class="calendar-action-button secondary" id="assistant-ask-follow-up" type="button">Ask a follow-up</button>
+            </div>
+            <p class="calendar-help">Pal searches your notes and materials first. If none match, Pal asks before sending your question to Groq and its search provider Exa. Do not send private information to the web. Answers can be inaccurate; check their sources. Follow-up uses the last private answer's source, not a full conversation.</p>
+            <div id="assistant-answer" aria-live="polite"></div>
+            <label for="assistant-notebook-select">Notebook</label>
+            <select id="assistant-notebook-select"></select>
+            <button class="calendar-action-button secondary" id="assistant-save-answer-notebook" type="button">Save to notebook</button>
+            <p class="calendar-help">Create and manage notebooks in the Pal's Notes tab.</p>
+          </section>
+          <section class="google-connection-card assistant-card" aria-label="Pal history">
+            <h2 class="settings-card-title">History</h2>
+            <p class="calendar-help">Your last 50 questions and answers, synced to your Azure account. Pal does not search history.</p>
+            <label for="assistant-history-notebook-select">Notebook</label>
+            <select id="assistant-history-notebook-select"></select>
+            <div id="pal-history" aria-live="polite"></div>
+            <button class="calendar-action-button secondary" id="pal-clear-history" type="button">Clear history</button>
+          </section>
+          </div>
+          <div class="hidden" id="pal-materials-panel">
+          <p class="calendar-help">Upload materials and manage the source notes and extracted text Pal can search.</p>
+          <section class="google-connection-card assistant-card" aria-label="Uploaded materials">
+            <h2 class="settings-card-title">Upload materials</h2>
+            <label for="assistant-file">Upload text, PDF, Word, or an image</label>
+            <input id="assistant-file" type="file" accept=".txt,.md,.pdf,.docx,image/png,image/jpeg,image/webp">
+            <p class="calendar-help">Text extraction and English image OCR run on this device. PDFs are limited to 20 pages and 10 MB; images in Word files are not scanned. Only extracted text is saved; originals are not retained.</p>
+          </section>
+          <section class="google-connection-card assistant-card" aria-label="Saved notes and materials">
+            <h2 class="settings-card-title">Saved notes and materials</h2>
+            <div id="assistant-items"></div>
+          </section>
+          </div>
+        </section>
+
+        <section class="page-section hidden" id="pal-notes-view">
+          <div class="page-title">
+            <p class="eyebrow">YOUR NOTEBOOKS</p>
+            <h1>Pal's Notes</h1>
+            <p class="calendar-help">Create notebooks for notes and answers you choose to keep. They sync to your Azure account; your source materials remain separate. Ask Pal searches the notes here but not saved answers.</p>
+          </div>
+          <p id="pal-notes-status" class="google-connection-status" role="status" aria-live="polite">Sign in with Google to use Pal's Notes.</p>
+          <section class="google-connection-card assistant-card" aria-label="Notebooks">
+            <h2 class="settings-card-title">Notebooks</h2>
+            <label for="pal-notebook-name">Notebook name</label>
+            <input id="pal-notebook-name" type="text" maxlength="200">
+            <div class="calendar-actions">
+              <button class="calendar-action-button" id="pal-create-notebook" type="button">Create notebook</button>
+              <button class="calendar-action-button secondary" id="pal-rename-notebook" type="button">Rename selected</button>
+              <button class="calendar-action-button secondary" id="pal-delete-notebook" type="button">Delete empty notebook</button>
+            </div>
+            <label for="pal-notebook-select">Selected notebook</label>
+            <select id="pal-notebook-select" aria-label="Selected notebook"></select>
+            <label for="pal-entry-title">Note title</label>
+            <input id="pal-entry-title" type="text" maxlength="200">
+            <label for="pal-entry-text">Note</label>
+            <textarea id="pal-entry-text" rows="4" maxlength="40000"></textarea>
+            <div class="calendar-actions">
+              <button class="calendar-action-button" id="pal-save-entry" type="button">Save note to notebook</button>
+              <button class="calendar-action-button secondary hidden" id="pal-cancel-edit" type="button">Cancel</button>
+            </div>
+            <div class="hidden" id="pal-entry-conflict" role="alert">
+              <p class="calendar-help">Changed on another device. Reload shows the latest version and discards your changes; Save as new note keeps both.</p>
+              <div class="calendar-actions">
+                <button class="calendar-action-button secondary" id="pal-conflict-reload" type="button">Reload</button>
+                <button class="calendar-action-button secondary" id="pal-conflict-save-new" type="button">Save as new note</button>
+              </div>
+            </div>
+            <div id="pal-notebook-entries"></div>
+          </section>
+        </section>
+
+        <section class="page-section hidden" id="settings-view">
+          <div class="page-title">
+            <p class="eyebrow">YOUR SPACE</p>
+            <h1>Settings</h1>
+            <p class="subheading">Manage your accounts, reminders, and preferences.</p>
+          </div>
+          <section class="google-connection-card" aria-label="Google account and services">
+            <div class="google-connection-header">
+              <div>
+                <p class="eyebrow">GOOGLE ACCOUNT</p>
+                <h2>Sign in and sync ADOS across devices</h2>
+                <p class="google-connection-copy">Use Google to sync your tasks, notes and reminders. Google Calendar access is optional and can be connected below.</p>
+                <p class="google-privacy-note">Existing email-code account data is separate. Export it from an older ADOS version before switching; it is not moved automatically.</p>
+              </div>
+              <div class="google-actions">
+                <div id="google-signin-button" aria-label="Sign in with Google" hidden></div>
+                <button class="calendar-action-button" id="sync-google-native" type="button" hidden>Sign in with Google</button>
+                <button class="calendar-action-button secondary" id="sync-now" type="button" disabled>Sync now</button>
+                <button class="calendar-action-button secondary" id="sync-recover" type="button" hidden>Keep both versions</button>
+                <button class="calendar-action-button secondary" id="sync-sign-out" type="button" hidden>Sign out</button>
+              </div>
+            </div>
+            <p class="google-connection-status" id="sync-status" role="status" aria-live="polite">Checking Google sign-in…</p>
+            <hr class="settings-service-divider">
+            <div class="google-connection-header">
+              <div>
+                <p class="eyebrow">GOOGLE CALENDAR</p>
+                <h2>Bring your calendars together</h2>
+                <p class="google-connection-copy">ADOS tasks sync to your primary Google Calendar. Other Google events appear here as read-only. Add the same Google account in Samsung Calendar to see it there too.</p>
+              </div>
+              <div class="google-actions">
+                <button class="calendar-action-button" id="google-connect" type="button">Connect Google Calendar</button>
+                <button class="calendar-action-button secondary" id="google-sync" type="button">Sync now</button>
+                <button class="calendar-action-button secondary" id="google-disconnect" type="button" hidden>Disconnect</button>
+              </div>
+            </div>
+            <p class="google-connection-status" id="google-connection-status" role="status" aria-live="polite"></p>
+            <p class="google-privacy-note">Calendar permission is separate from task sign-in. Google access tokens stay in memory, not on this device. ADOS keeps a local view of read-only Google events and all task changes while syncing is interrupted. Reconnect after reopening the app or when your session expires. <a href="GOOGLE_CALENDAR_SETUP.md" target="_blank" rel="noopener">Google Calendar setup</a></p>
+          </section>
+          <section class="google-connection-card" aria-label="Push reminder settings">
+            <div class="google-connection-header">
+              <div>
+                <p class="eyebrow">PUSH REMINDERS</p>
+                <h2>Get reminders when ADOS is closed</h2>
+                <p class="google-connection-copy" id="reminder-copy">Sign in with Google in the account section, then enable notifications on this device. Permission is requested only when you choose to enable them.</p>
+              </div>
+              <div class="google-actions">
+                <button class="calendar-action-button secondary" id="push-enable" type="button" disabled>Enable notifications</button>
+              </div>
+            </div>
+            <p class="google-connection-status" id="push-connection-status" role="status" aria-live="polite">Checking notification settings…</p>
+          </section>
+          <section class="google-connection-card" aria-label="Appearance and installation">
+            <div class="google-connection-header">
+              <div>
+                <p class="eyebrow">YOUR APP</p>
+                <h2>Appearance and installation</h2>
+                <label class="google-connection-copy" for="theme-select">Color theme</label>
+              </div>
+              <div class="google-actions">
+                <select class="theme-select" id="theme-select">
+                  <option value="garden">Garden</option>
+                  <option value="lavender">Lavender</option>
+                  <option value="sunrise">Sunrise</option>
+                  <option value="sky">Sky</option>
+                  <option value="dark">Dark</option>
+                  <option value="custom">Custom</option>
+                </select>
+                <button class="install-button" id="install-button" type="button">Install app</button>
+              </div>
+            </div>
+            <div id="custom-theme-controls" class="custom-theme-controls" hidden>
+              <label>Page background <input id="custom-page-color" type="color" value="#f8f4e9"></label>
+              <label>Button color <input id="custom-accent-color" type="color" value="#67319a"></label>
+              <p class="calendar-help">Button colors must provide enough contrast with white text. Colors stay on this device.</p>
+            </div>
+          </section>
+          <section class="google-connection-card" aria-label="Calendar import and export">
+            <p class="eyebrow">CALENDAR FILES</p>
+            <h2 class="settings-card-title">Import and export</h2>
+            <div class="calendar-actions">
+              <button class="calendar-action-button" id="calendar-import-button" type="button">Import .ics</button>
+              <input class="sr-only" id="calendar-import-file" type="file" accept=".ics,text/calendar" multiple tabindex="-1" aria-label="Choose calendar files">
+              <button class="calendar-action-button secondary" id="calendar-export" type="button">Export unfinished tasks</button>
+            </div>
+            <p class="calendar-help">Works with Google Calendar and Samsung Calendar. Import or export .ics files manually; changes don’t sync automatically. Imports one-time event titles and dates; exports unfinished dated tasks.</p>
+          </section>
+          <section class="google-connection-card" aria-label="ADOS backup">
+            <p class="eyebrow">BACKUP</p>
+            <h2 class="settings-card-title">ADOS JSON backup</h2>
+            <div class="calendar-actions">
+              <button class="calendar-action-button" id="backup-export" type="button">Export JSON backup</button>
+              <button class="calendar-action-button secondary" id="backup-import-button" type="button">Import JSON backup</button>
+              <input class="sr-only" id="backup-import-file" type="file" accept=".json,application/json" tabindex="-1" aria-label="Choose ADOS backup">
+            </div>
+            <p class="calendar-help">Includes tasks, Pal notes, extracted materials and notebooks. Sign in first. JSON files are unencrypted; keep them private. Existing items with matching IDs are kept.</p>
+          </section>
+        </section>
+
+        <section class="page-section hidden" id="planner-view">
+          <div class="page-title">
+            <p class="eyebrow">MAKE ROOM FOR WHAT MATTERS</p>
+            <h1>Your planner</h1>
+            <p class="subheading">A gentle look at what’s ahead. Pick a day to see its plans.</p>
+          </div>
+          <div class="planner-layout">
+            <section class="calendar-card" aria-label="Monthly calendar">
+              <div class="calendar-header">
+                <h2 id="calendar-month"></h2>
+                <div class="month-controls">
+                  <button class="icon-button" id="previous-month" type="button" aria-label="Previous month">‹</button>
+                  <button class="icon-button" id="next-month" type="button" aria-label="Next month">›</button>
+                </div>
+              </div>
+              <div class="calendar-grid calendar-weekdays" aria-hidden="true">
+                <span>Sun</span><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span>
+              </div>
+              <div class="calendar-grid" id="calendar-days"></div>
+            </section>
+            <section class="selected-day-card">
+              <p class="eyebrow">YOUR PLAN</p>
+              <h2 id="selected-date-heading"></h2>
+              <div class="task-list compact-list" id="planner-task-list" aria-live="polite"></div>
+              <div class="google-events-group hidden" id="google-events-group">
+                <p class="eyebrow">GOOGLE EVENTS</p>
+                <div class="task-list compact-list" id="google-event-list" aria-live="polite"></div>
+              </div>
+              <button class="text-button" id="add-to-date" type="button">＋ Add a task to this day</button>
+            </section>
+          </div>
+        </section>
+
+        <section class="page-section hidden" id="all-view">
+          <div class="page-title">
+            <p class="eyebrow">IT’S ALL IN ONE PLACE</p>
+            <h1>All tasks</h1>
+            <p class="subheading">No pressure to do it all at once. Just take the next small step.</p>
+          </div>
+          <div class="section-heading all-heading">
+            <h2>Still on your list</h2>
+            <span class="task-count" id="all-task-count">0 tasks</span>
+          </div>
+          <div class="task-list" id="all-task-list" aria-live="polite"></div>
+          <div class="section-heading completed-heading">
+            <h2>Already done <span aria-hidden="true">✓</span></h2>
+          </div>
+          <div class="task-list" id="completed-task-list" aria-live="polite"></div>
+          <button id="completed-show-more" class="calendar-action-button secondary completed-show-more" type="button" hidden>Show more</button>
+        </section>
+
+        <footer class="footer-note">Made for real brains, real days, and starting again. <span aria-hidden="true">♡</span></footer>
+      </main>
+    </div>
+    <div class="toast-region" id="toast-region" role="status" aria-live="polite"></div>
+  </body>
+</html>
